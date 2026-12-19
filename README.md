@@ -94,7 +94,7 @@ est gardé en mémoire flash. Commande `aide` pour la liste, `etat` pour tout vo
 | `VCAL` | 235,1 | 9,2 (pont 82 k/10 k) × 230/9 | Transfo branché (en dernier), mesurer la tension d'une prise au multimètre, taper `cal v 231.5` |
 | `PHASECAL` | 1,0 (aucune correction) | — | Avec une charge résistive (bouilloire), ajuster `cal ph 1.05`, `1.10`… jusqu'à un facteur de puissance de ~1,00 |
 
-Ordre conseillé : (1) sans transfo, régler `BRUIT` puis `ICAL` de chaque voie ;
+Ordre conseillé : (1) sans transfo, régler `ICAL` de chaque voie, puis `BRUIT` en dernier ;
 (2) brancher le transfo en dernier, mettre `PIN_TENSION`, régler `VCAL` puis `PHASECAL`.
 `cal reset` revient aux valeurs de `config.h`.
 
@@ -176,6 +176,8 @@ cd collecteur && python3 -m unittest discover -s tests
 - Passage à 8 voies (ESP32-S3 ou ATM90E32) après le test.
 
 ## Journal des changements
+
+- **0.1.1 (20/12/2026)** : le calibrage `cal iN` utilise le courant avant plancher de bruit (un plancher trop haut bloquait le calibrage) ; `etat` affiche les deux valeurs ; ordre de calibrage : ICAL puis bruit.
 
 - **0.1.0 (19/12/2026)** : premier firmware (3 voies, OLED, MQTT, calibrage série, Home Assistant)
   et premier collecteur Raspberry (MQTT, SQLite par lots, HP/HC, API JSON, installation systemd).

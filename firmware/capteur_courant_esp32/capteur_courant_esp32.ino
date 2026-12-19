@@ -36,7 +36,7 @@
   #include "secrets.example.h"
 #endif
 
-#define VERSION_FW "0.1.0"
+#define VERSION_FW "0.1.1"
 
 // ---------------------------------------------------------------------------
 //  Calibrage courant (modifiable par le moniteur série, gardé en NVS)
@@ -160,6 +160,7 @@ void mesurerFenetre(Fenetre &f) {
     double moyI = sI[k] / n;
     double iRmsMv = sqrt(fmax(0.0, sI2[k] / n - moyI * moyI));
     float irms = (float)(iRmsMv / 1000.0 * cal.ical[k]);
+    f.irmsBrut[k] = irms;
     if (irms < cal.bruitA) irms = 0;
     f.irms[k] = irms;
     f.s[k] = f.vrms * irms;
@@ -340,8 +341,8 @@ void afficherEtat() {
   if (PIN_TENSION >= 0)
     Serial.printf("  entree tension brute min/max = %d / %d mV\n", derniere.minMv[0], derniere.maxMv[0]);
   for (int k = 0; k < NB_VOIES; k++) {
-    Serial.printf("Voie %d %-10s I=%.3f A  P=%.1f W  S=%.1f VA  ICAL=%.3f  brut %d..%d mV  E=%.1f Wh\n",
-      k + 1, NOM_VOIE[k], derniere.irms[k], derniere.p[k], derniere.s[k], cal.ical[k],
+    Serial.printf("Voie %d %-10s I=%.3f A (avant bruit %.3f)  P=%.1f W  S=%.1f VA  ICAL=%.3f  brut %d..%d mV  E=%.1f Wh\n",
+      k + 1, NOM_VOIE[k], derniere.irms[k], derniere.irmsBrut[k], derniere.p[k], derniere.s[k], cal.ical[k],
       derniere.minMv[k + 1], derniere.maxMv[k + 1], energieWh[k]);
     if (derniere.minMv[k + 1] < 150 || derniere.maxMv[k + 1] > 3000)
       Serial.println("  /!\\ signal proche des limites de l'ADC : risque d'ecretage");
@@ -370,8 +371,12 @@ void traiterCommande(String l) {
   if (sscanf(l.c_str(), "cal %7s %f", b, &x) == 2) {
     if (b[0] == 'i' && b[1] >= '1' && b[1] < '1' + NB_VOIES) {
       const int k = b[1] - '1';
-      if (derniere.irms[k] < 0.2f) { Serial.println("courant mesure trop faible : brancher une charge d'au moins 1 A"); return; }
-      cal.ical[k] *= x / derniere.irms[k];
+      // on calibre sur la valeur AVANT plancher de bruit : un plancher trop haut ne bloque pas
+      if (derniere.irmsBrut[k] < 0.2f) {
+        Serial.printf("courant mesure trop faible (%.3f A) : pince fermee autour d'UN seul fil ? charge d'au moins 1 A ?\n", derniere.irmsBrut[k]);
+        return;
+      }
+      cal.ical[k] *= x / derniere.irmsBrut[k];
       Serial.printf("ICAL voie %d = %.3f\n", k + 1, cal.ical[k]);
     } else if (strcmp(b, "v") == 0) {
       if (!derniere.vMesuree) { Serial.println("pas de tension mesuree (PIN_TENSION = -1 ou transfo absent)"); return; }
