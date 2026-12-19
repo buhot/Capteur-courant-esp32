@@ -1,0 +1,6 @@
+firmware/**/secrets.h
+__pycache__/
+*.pyc
+*.sqlite
+*.sqlite-*
+build/

@@ -1,2 +1,181 @@
-# Capteur-courant-esp32
-Projet de capteur de courant SCT013 sur ESP32, serveur RPI et Application smartphone
+# Capteur de courant ESP32 (prototype « Domotique compteur »)
+
+Boîtier de mesure de la consommation électrique par circuit : un ESP32 lit
+3 pinces ampèremétriques SCT-013-030, affiche les valeurs sur un mini écran OLED
+et les envoie toutes les 10 s, en MQTT, au Raspberry Pi 4 de la maison.
+Le Raspberry stocke les mesures (SQLite, écritures SD limitées) et les expose
+en JSON pour la future application smartphone. Coût logiciel : 0 €.
+
+```
+ pinces SCT-013-030 ──> ESP32 ──Wi-Fi/MQTT──> Raspberry Pi 4
+                         │                     ├─ Mosquitto (broker)
+                         └─ OLED 64x48          ├─ collecteur.py ──> SQLite
+                                                └─ API JSON :8080 ──> appli / Home Assistant
+```
+
+> **Sécurité.** Ce dépôt ne concerne que la basse tension. Aucune intervention
+> sur le tableau électrique ou le secteur n'est décrite ici : elle relève d'un
+> électricien. Le **transfo 9 V CA se branche en dernier**, une fois le câblage
+> basse tension vérifié et le boîtier fermé. Ne jamais ouvrir un adaptateur secteur.
+
+## Contenu
+
+| Chemin | Rôle |
+| --- | --- |
+| `firmware/capteur_courant_esp32/capteur_courant_esp32.ino` | Programme ESP32 (mesure, OLED, MQTT, calibrage série) |
+| `firmware/capteur_courant_esp32/config.h` | Broches, noms des voies, constantes de calibrage **à régler** |
+| `firmware/capteur_courant_esp32/types.h` | Structures de mesure |
+| `firmware/capteur_courant_esp32/secrets.example.h` | Modèle des identifiants Wi-Fi / MQTT (copier en `secrets.h`) |
+| `collecteur/collecteur.py` | Service Raspberry : MQTT → mémoire → SQLite + API JSON |
+| `collecteur/config.example.toml` | Configuration du service |
+| `collecteur/deploiement/` | Script d'installation, service systemd, configuration Mosquitto |
+| `collecteur/outils/simulateur.py` | Faux boîtier, pour tester le Raspberry sans le prototype |
+| `collecteur/tests/` | Tests automatiques du collecteur |
+
+## 1. Firmware ESP32
+
+### Préparer l'IDE Arduino
+
+1. Gestionnaire de cartes : installer **esp32 by Espressif Systems** (version 3.x),
+   puis choisir la carte **ESP32 Dev Module**.
+2. Gestionnaire de bibliothèques : installer **PubSubClient** (Nick O'Leary) et **U8g2** (olikraus).
+3. Dans le dossier du croquis, copier `secrets.example.h` en `secrets.h` et le
+   remplir (Wi-Fi, adresse IP du Raspberry, compte MQTT). `secrets.h` n'est pas versionné.
+4. Ouvrir `config.h` et vérifier les broches (voir ci-dessous), puis téléverser.
+   Moniteur série : **115200 bauds**, fin de ligne « Nouvelle ligne ».
+
+### Broches (toutes sur l'ADC1, seul utilisable avec le Wi-Fi)
+
+| Signal | Broche par défaut | Réglage |
+| --- | --- | --- |
+| VMID (point milieu R1/R2) | GPIO36 (SP / VP) | `PIN_VMID` |
+| Pince 1 (PAC) | GPIO39 (SN / VN), ou GPIO32 selon votre câblage final | `PIN_CT[0]` |
+| Pince 2 (cuisine) | GPIO34 | `PIN_CT[1]` |
+| Pince 3 (éclairage) | GPIO35 | `PIN_CT[2]` |
+| Entrée tension (transfo, via R3/R4) | désactivée (`-1`) ; 32 ou 33 une fois câblée | `PIN_TENSION` |
+| OLED SDA / SCL | GPIO21 / GPIO22, adresse 0x3C (ou 0x3D) | `PIN_SDA`, `PIN_SCL`, `OLED_ADRESSE` |
+
+Tant que `PIN_TENSION = -1` (ou que le transfo n'est pas branché), la puissance
+affichée est une **estimation** : 230 V × courant (puissance apparente). L'OLED
+affiche alors « 230V* ». Avec l'entrée tension, le firmware calcule la vraie
+puissance active et le facteur de puissance.
+
+### Fonctionnement
+
+- Toutes les secondes, une fenêtre de 10 périodes secteur (200 ms) est échantillonnée :
+  à chaque tour, VMID, la tension et les 3 pinces sont lues (`analogReadMilliVolts`,
+  calibrage d'usine de l'ADC), VMID est retiré, puis la moyenne de la fenêtre.
+- Courant efficace, puissance et énergie cumulée (depuis le démarrage) par voie.
+- Toutes les 10 s, la moyenne est publiée sur `capteur/<DEVICE_ID>/mesures` (JSON).
+  L'état `en_ligne` / `hors_ligne` est sur `capteur/<DEVICE_ID>/etat`.
+- La mesure et l'écran continuent sans Wi-Fi ; la reconnexion est automatique.
+- Option Home Assistant (`HA_DISCOVERY`) : les capteurs s'annoncent tout seuls
+  si un jour Home Assistant est branché sur le même broker.
+
+Exemple de message :
+
+```json
+{"id":"proto1","fw":"0.1.0","boot":3141592653,"seq":42,"up":420,"v":230.0,"v_mesuree":false,
+ "rssi":-61,"voies":[{"n":1,"nom":"PAC","i":3.512,"p":807.8,"s":807.8,"pf":-1.00,"wh":94.20}, ...]}
+```
+
+`pf = -1` signifie « facteur de puissance inconnu » (pas d'entrée tension).
+
+## 2. Calibrage (constantes à régler)
+
+Les valeurs de `config.h` sont des **points de départ théoriques**, pas des
+mesures. Elles se règlent sans recompiler, par le moniteur série ; le résultat
+est gardé en mémoire flash. Commande `aide` pour la liste, `etat` pour tout voir.
+
+| Constante | Valeur de départ | D'où elle vient | Comment la régler |
+| --- | --- | --- | --- |
+| `ICAL` (par voie) | 30 A/V | Fiche YHDC : 30 A → 1 V | Charge connue sur la voie, lire le courant avec une pince ampèremétrique, taper `cal i1 4.20` (voie 1, 4,20 A lus) |
+| `BRUIT` | 0 A | — | Pince sans câble, noter le courant affiché, taper `cal bruit <valeur un peu au-dessus>` |
+| `VCAL` | 235,1 | 9,2 (pont 82 k/10 k) × 230/9 | Transfo branché (en dernier), mesurer la tension d'une prise au multimètre, taper `cal v 231.5` |
+| `PHASECAL` | 1,0 (aucune correction) | — | Avec une charge résistive (bouilloire), ajuster `cal ph 1.05`, `1.10`… jusqu'à un facteur de puissance de ~1,00 |
+
+Ordre conseillé : (1) sans transfo, régler `BRUIT` puis `ICAL` de chaque voie ;
+(2) brancher le transfo en dernier, mettre `PIN_TENSION`, régler `VCAL` puis `PHASECAL`.
+`cal reset` revient aux valeurs de `config.h`.
+
+### Limites à vérifier sur le prototype
+
+- **Écrêtage.** VMID vaut environ 1,32 V (R1 = 15 kΩ, R2 = 10 kΩ sous 3,3 V) et
+  l'ADC de l'ESP32 n'est fiable qu'entre ~0,15 V et ~3,1 V. Par le calcul, l'alternance
+  basse écrête vers 1,17 V crête, soit ~25 A efficaces par pince. Calcul théorique,
+  à confirmer : la commande `etat` affiche le min/max brut de chaque entrée et prévient
+  quand le signal approche des limites.
+- **Entrée tension.** Un adaptateur 9 V CA à vide sort souvent plus de 9 V ; vérifier
+  avec `etat` que le min/max de l'entrée tension reste dans la plage avant de lui faire confiance.
+- **Cadence.** `etat` affiche le nombre d'échantillons par fenêtre et les « retards ».
+  S'il y a des retards, augmenter `PERIODE_ECH_US` (600 à 800).
+- Le firmware a été compilé avec le cœur ESP32 2.0.9 (sans erreur ni avertissement) ;
+  il n'utilise que des fonctions présentes aussi en 3.x, mais la compilation en 3.x reste à faire.
+
+## 3. Collecteur sur le Raspberry Pi 4
+
+### Installation
+
+```bash
+git clone <ce dépôt> && cd capteur-courant-esp32/collecteur
+sudo ./deploiement/installer.sh
+```
+
+Le script installe Mosquitto, crée deux comptes MQTT (`capteur` pour l'ESP32,
+`collecteur` pour le service), un utilisateur système `capteur`, un
+environnement Python dans `/opt/capteur-courant`, puis active le service
+`capteur-collecteur`. Mettre ensuite le mot de passe du compte `collecteur`
+dans `/etc/capteur-courant/config.toml` et `sudo systemctl restart capteur-collecteur`.
+
+Vérifier : `journalctl -u capteur-collecteur -f` et `curl http://localhost:8080/api/sante`.
+Sans le prototype : `python3 outils/simulateur.py -u capteur -p <mot de passe>`.
+
+### Ménagement de la carte SD
+
+- Mesures gardées en mémoire vive, agrégées à la minute, écrites **par lots toutes les
+  5 minutes** en une seule transaction SQLite (WAL, `synchronous=NORMAL`).
+- En cas de coupure de courant, au plus les 5 dernières minutes sont perdues ;
+  un arrêt normal du service écrit tout avant de quitter.
+- Mosquitto sans persistance, journal limité aux erreurs (le script commente
+  `persistence true` et `log_dest file` dans `/etc/mosquitto/mosquitto.conf`,
+  copie de sauvegarde en `.orig`). Le service n'écrit pas de journal par message.
+- Détail minute conservé 400 jours (réglable), totaux journaliers conservés sans limite.
+
+### Base de données (`/var/lib/capteur-courant/mesures.sqlite`)
+
+- `mesures_minute` : appareil, voie, minute (heure Unix UTC), puissance moyenne/max,
+  courant et tension moyens, énergie de la minute (Wh), nombre de messages.
+- `energie_jour` : énergie par jour (date locale) et par voie, séparée heures pleines /
+  heures creuses (plages du fichier de config, 22:30-06:30 par défaut).
+- `voies` : nom de chaque voie.
+
+L'énergie vient des cumuls envoyés par l'ESP32 (différence entre deux messages),
+ce qui reste juste si un message se perd ; un redémarrage de l'ESP32 est détecté.
+
+### API JSON (lecture seule, réseau local uniquement)
+
+| Route | Contenu |
+| --- | --- |
+| `GET /api/live` | Dernier message de chaque boîtier et son état |
+| `GET /api/minutes?depuis=<unix>&jusqua=<unix>&appareil=proto1&voie=1` | Mesures minute (24 h par défaut), y compris celles pas encore écrites |
+| `GET /api/jours?depuis=AAAA-MM-JJ` | Énergie journalière HP/HC par voie (31 jours par défaut) |
+| `GET /api/sante` | Version, messages reçus, dernière écriture |
+
+Ne pas ouvrir le port 8080 sur la box internet.
+
+### Tests
+
+```bash
+cd collecteur && python3 -m unittest discover -s tests
+```
+
+## Suite prévue
+
+- Calibrage sur le prototype, puis test en conditions réelles (pose tableau par un électricien).
+- Application smartphone branchée sur l'API, conseils d'optimisation (heures creuses).
+- Passage à 8 voies (ESP32-S3 ou ATM90E32) après le test.
+
+## Journal des changements
+
+- **0.1.0 (19/12/2026)** : premier firmware (3 voies, OLED, MQTT, calibrage série, Home Assistant)
+  et premier collecteur Raspberry (MQTT, SQLite par lots, HP/HC, API JSON, installation systemd).

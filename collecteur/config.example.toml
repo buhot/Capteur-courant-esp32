@@ -1,0 +1,23 @@
+# Configuration du collecteur. Copier en /etc/capteur-courant/config.toml
+# (le script d'installation le fait) puis adapter.
+
+[mqtt]
+hote = "127.0.0.1"          # Mosquitto tourne sur le Raspberry lui-même
+port = 1883
+utilisateur = "collecteur"  # compte créé avec mosquitto_passwd
+mot_de_passe = "a_changer"
+prefixe = "capteur"         # doit correspondre à MQTT_PREFIXE du firmware
+
+[stockage]
+base = "/var/lib/capteur-courant/mesures.sqlite"
+ecriture_toutes_s = 300             # écriture groupée sur la carte SD toutes les 5 min
+conservation_minutes_jours = 400    # détail minute gardé ~13 mois ; totaux jour gardés sans limite
+
+[tarif]
+fuseau = "Europe/Paris"
+heures_creuses = ["22:30-06:30"]    # plages locales de votre contrat (facture EDF)
+
+[api]
+active = true
+adresse = "0.0.0.0"   # réseau local uniquement : ne pas ouvrir ce port sur la box
+port = 8080

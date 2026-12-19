@@ -1,0 +1,23 @@
+[Unit]
+Description=Collecteur des mesures du capteur de courant (MQTT -> SQLite)
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=capteur
+Group=capteur
+ExecStart=/opt/capteur-courant/venv/bin/python /opt/capteur-courant/collecteur.py -c /etc/capteur-courant/config.toml
+Restart=on-failure
+RestartSec=10
+# arrêt propre : laisse le temps d'écrire les minutes en mémoire
+TimeoutStopSec=30
+# durcissement
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/capteur-courant
+
+[Install]
+WantedBy=multi-user.target
