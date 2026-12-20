@@ -5,7 +5,8 @@
 - Garde en mémoire vive les dernières mesures (toutes les 10 s) et les agrège à la minute.
 - N'écrit sur la carte SD que par lots (toutes les 5 min par défaut), dans une base SQLite.
 - Tient un cumul d'énergie par jour, séparé heures pleines / heures creuses.
-- Expose une petite API HTTP en lecture seule (JSON) pour la future application.
+- Expose une petite API HTTP (JSON) et le site d'analyse (dossier site/). Seule écriture
+  possible par l'API : renommer une voie.
 
 Dépendance unique : paho-mqtt (>= 2.0). Python 3.11 ou plus (tomllib).
 """
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import mimetypes
 import logging
 import signal
 import sqlite3
@@ -27,7 +29,7 @@ from typing import Callable
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 log = logging.getLogger("collecteur")
 
 CONFIG_DEFAUT = {
@@ -35,8 +37,9 @@ CONFIG_DEFAUT = {
              "prefixe": "capteur"},
     "stockage": {"base": "/var/lib/capteur-courant/mesures.sqlite",
                  "ecriture_toutes_s": 300, "conservation_minutes_jours": 400},
-    "tarif": {"fuseau": "Europe/Paris", "heures_creuses": ["22:30-06:30"]},
-    "api": {"active": True, "adresse": "0.0.0.0", "port": 8080},
+    "tarif": {"fuseau": "Europe/Paris", "heures_creuses": ["22:30-06:30"],
+              "prix_kwh_hp": 0.0, "prix_kwh_hc": 0.0},
+    "api": {"active": True, "adresse": "0.0.0.0", "port": 8080, "site": ""},
 }
 
 
@@ -249,6 +252,13 @@ CREATE TABLE IF NOT EXISTS voies (
     nom      TEXT,
     PRIMARY KEY (appareil, voie)
 ) WITHOUT ROWID;
+-- noms choisis dans le site : ils priment sur ceux envoyés par l'ESP32
+CREATE TABLE IF NOT EXISTS voies_perso (
+    appareil TEXT NOT NULL,
+    voie     INTEGER NOT NULL,
+    nom      TEXT NOT NULL,
+    PRIMARY KEY (appareil, voie)
+) WITHOUT ROWID;
 """
 
 
@@ -294,6 +304,16 @@ class Stockage:
             self.cx.executemany(
                 "INSERT INTO voies VALUES (?,?,?) ON CONFLICT(appareil, voie) DO UPDATE SET nom=excluded.nom",
                 [(a, v, nom) for (a, v), nom in noms.items()])
+
+    def renommer(self, appareil: str, voie: int, nom: str) -> None:
+        """Enregistre le nom choisi par l'utilisateur (vide = revenir au nom du boîtier)."""
+        with self.cx:
+            if nom:
+                self.cx.execute("""INSERT INTO voies_perso VALUES (?,?,?)
+                                   ON CONFLICT(appareil, voie) DO UPDATE SET nom=excluded.nom""",
+                                (appareil, voie, nom))
+            else:
+                self.cx.execute("DELETE FROM voies_perso WHERE appareil=? AND voie=?", (appareil, voie))
 
     def menage(self, jours: int, maintenant: float) -> None:
         """Supprime les minutes trop anciennes (les totaux journaliers sont gardés)."""
@@ -343,9 +363,38 @@ class Service:
             self.stockage.menage(self.cfg["stockage"]["conservation_minutes_jours"], self.horloge())
             return len(lignes)
 
+    # -- noms des voies ---------------------------------------------------------
+    def noms(self) -> dict[tuple[str, int], dict]:
+        """Nom de chaque voie : celui choisi dans le site, sinon celui du boîtier."""
+        res: dict[tuple[str, int], dict] = {}
+        for r in self.stockage.lire("SELECT * FROM voies", ()):
+            res[(r["appareil"], r["voie"])] = {"boitier": r["nom"], "perso": None}
+        with self.agregateur.verrou:
+            recus = dict(self.agregateur.noms)
+        for cle, nom in recus.items():
+            res.setdefault(cle, {"boitier": None, "perso": None})["boitier"] = nom
+        for r in self.stockage.lire("SELECT * FROM voies_perso", ()):
+            res.setdefault((r["appareil"], r["voie"]), {"boitier": None, "perso": None})["perso"] = r["nom"]
+        for d in res.values():
+            d["nom"] = d["perso"] or d["boitier"]
+        return res
+
+    def api_voies(self) -> dict:
+        return {"voies": [{"appareil": a, "voie": v, **d} for (a, v), d in sorted(self.noms().items())]}
+
+    def api_renommer(self, corps: dict) -> dict:
+        appareil = str(corps["appareil"])[:32]
+        voie = int(corps["voie"])
+        nom = str(corps.get("nom") or "").strip()[:32]
+        if not appareil or not 1 <= voie <= 64:
+            raise ValueError("appareil ou voie invalide")
+        self.stockage.renommer(appareil, voie, nom)
+        return self.api_voies()
+
     # -- réponses de l'API ----------------------------------------------------
     def api_live(self) -> dict:
-        return {"maintenant": self.horloge(), "appareils": self.agregateur.instantane()}
+        noms = {f"{a}/{v}": d["nom"] for (a, v), d in self.noms().items()}
+        return {"maintenant": self.horloge(), "appareils": self.agregateur.instantane(), "noms": noms}
 
     def api_sante(self) -> dict:
         return {"version": VERSION, "demarre_a": self.demarre_a,
@@ -380,14 +429,74 @@ class Service:
 
     def api_jours(self, q: dict) -> dict:
         depuis = q.get("depuis", [(datetime.now(self.tarif.tz) - timedelta(days=31)).strftime("%Y-%m-%d")])[0]
-        sql = """SELECT j.*, v.nom FROM energie_jour j
-                 LEFT JOIN voies v USING (appareil, voie)
-                 WHERE jour >= ? ORDER BY jour, appareil, voie"""
-        jours = [dict(r) for r in self.stockage.lire(sql, (depuis,))]
+        jusqua = q.get("jusqua", ["9999-12-31"])[0]
+        _verifier_date(depuis)
+        _verifier_date(jusqua)
+        sql = """SELECT * FROM energie_jour
+                 WHERE jour >= ? AND jour <= ? ORDER BY jour, appareil, voie"""
+        noms = self.noms()
+        jours = [dict(r) for r in self.stockage.lire(sql, (depuis, jusqua))]
+        for j in jours:
+            j["nom"] = noms.get((j["appareil"], j["voie"]), {}).get("nom")
         return {"jours": jours, "note": "énergie des 5 dernières minutes pas encore incluse"}
+
+    def api_heures(self, q: dict) -> dict:
+        """Énergie et puissance heure par heure (heure locale) pour un jour, par voie.
+
+        Calculé à partir des mesures minute, y compris celles encore en mémoire,
+        avec la séparation heures pleines / heures creuses minute par minute.
+        """
+        tz = self.tarif.tz
+        jour = q.get("jour", [datetime.fromtimestamp(self.horloge(), tz).strftime("%Y-%m-%d")])[0]
+        d = _verifier_date(jour)
+        debut = int(datetime(d.year, d.month, d.day, tzinfo=tz).timestamp())
+        lendemain = d + timedelta(days=1)
+        fin = int(datetime(lendemain.year, lendemain.month, lendemain.day, tzinfo=tz).timestamp())
+        minutes = self.api_minutes({"depuis": [str(debut)], "jusqua": [str(fin)],
+                                    **{k: q[k] for k in ("appareil", "voie") if k in q}})["minutes"]
+        noms = {cle: d["nom"] for cle, d in self.noms().items()}
+        heures: dict[tuple[str, int, int], dict] = {}
+        for m in minutes:
+            local = self.tarif.local(m["ts"])
+            ts_h = int(local.replace(minute=0, second=0, microsecond=0).timestamp())
+            h = heures.setdefault((m["appareil"], m["voie"], ts_h), {
+                "appareil": m["appareil"], "voie": m["voie"], "ts": ts_h,
+                "heure": local.strftime("%H:00"), "wh_hp": 0.0, "wh_hc": 0.0,
+                "somme_p": 0.0, "n": 0, "p_max": float("-inf"), "minutes": 0})
+            h["wh_hc" if self.tarif.est_creuse(m["ts"]) else "wh_hp"] += m["wh"] or 0.0
+            h["somme_p"] += (m["p_moy"] or 0.0) * (m["n"] or 1)
+            h["n"] += m["n"] or 1
+            h["p_max"] = max(h["p_max"], m["p_max"] if m["p_max"] is not None else float("-inf"))
+            h["minutes"] += 1
+        lignes = []
+        for cle in sorted(heures):
+            h = heures[cle]
+            h["p_moy"] = h.pop("somme_p") / h.pop("n")
+            if h["p_max"] == float("-inf"):
+                h["p_max"] = None
+            h["nom"] = noms.get((h["appareil"], h["voie"]))
+            lignes.append(h)
+        return {"jour": jour, "debut": debut, "fin": fin, "heures": lignes}
+
+    def api_tarif(self) -> dict:
+        t = self.cfg["tarif"]
+        return {"fuseau": t["fuseau"], "heures_creuses": t["heures_creuses"],
+                "prix_kwh_hp": float(t.get("prix_kwh_hp", 0) or 0),
+                "prix_kwh_hc": float(t.get("prix_kwh_hc", 0) or 0)}
+
+
+def _verifier_date(texte: str):
+    """Refuse tout ce qui n'est pas une date AAAA-MM-JJ (ValueError -> réponse 400)."""
+    return datetime.strptime(texte, "%Y-%m-%d").date()
+
+
+def dossier_site(cfg: dict) -> Path:
+    return Path(cfg["api"].get("site") or Path(__file__).resolve().parent / "site")
 
 
 def fabriquer_handler(service: Service):
+    racine_site = dossier_site(service.cfg).resolve()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = f"capteur-collecteur/{VERSION}"
 
@@ -399,7 +508,13 @@ def fabriquer_handler(service: Service):
                 "/api/sante": lambda: service.api_sante(),
                 "/api/minutes": lambda: service.api_minutes(q),
                 "/api/jours": lambda: service.api_jours(q),
+                "/api/heures": lambda: service.api_heures(q),
+                "/api/tarif": lambda: service.api_tarif(),
+                "/api/voies": lambda: service.api_voies(),
             }
+            if not url.path.startswith("/api/"):
+                self._fichier(url.path)
+                return
             if url.path not in routes:
                 self._repondre(404, {"erreur": "inconnu", "routes": sorted(routes)})
                 return
@@ -407,6 +522,45 @@ def fabriquer_handler(service: Service):
                 self._repondre(200, routes[url.path]())
             except (ValueError, sqlite3.Error) as e:
                 self._repondre(400, {"erreur": str(e)})
+
+        def do_POST(self):  # noqa: N802
+            """Seule écriture possible : renommer une voie (POST /api/voies, JSON)."""
+            if urlparse(self.path).path != "/api/voies":
+                self._repondre(404, {"erreur": "inconnu"})
+                return
+            # exiger du JSON : une page web d'un autre site ne peut pas l'envoyer sans
+            # autorisation préalable (CORS), que ce serveur ne donne jamais pour POST.
+            if not self.headers.get("Content-Type", "").startswith("application/json"):
+                self._repondre(415, {"erreur": "JSON attendu"})
+                return
+            try:
+                taille = int(self.headers.get("Content-Length", 0))
+                if taille > 4096:
+                    raise ValueError("requête trop grosse")
+                corps = json.loads(self.rfile.read(taille) or b"{}")
+                self._repondre(200, service.api_renommer(corps))
+            except (ValueError, KeyError, TypeError, sqlite3.Error) as e:
+                self._repondre(400, {"erreur": str(e)})
+
+        def _fichier(self, chemin: str):
+            """Sert le site statique (lecture seule, jamais hors du dossier site/)."""
+            relatif = chemin.lstrip("/") or "index.html"
+            cible = (racine_site / relatif).resolve()
+            if cible.is_dir():
+                cible = cible / "index.html"
+            if racine_site not in cible.parents or not cible.is_file():
+                self._repondre(404, {"erreur": "introuvable"})
+                return
+            data = cible.read_bytes()
+            type_mime = mimetypes.guess_type(cible.name)[0] or "application/octet-stream"
+            if type_mime.startswith("text/") or type_mime.endswith("javascript"):
+                type_mime += "; charset=utf-8"
+            self.send_response(200)
+            self.send_header("Content-Type", type_mime)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(data)
 
         def _repondre(self, code: int, corps: dict):
             data = json.dumps(corps, ensure_ascii=False).encode()
@@ -426,19 +580,10 @@ def fabriquer_handler(service: Service):
 # ---------------------------------------------------------------------------
 #  Programme principal
 # ---------------------------------------------------------------------------
-def main() -> None:
+def demarrer_mqtt(cfg: dict, service: Service):
     import paho.mqtt.client as mqtt
 
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("-c", "--config", help="fichier TOML (voir config.example.toml)")
-    ap.add_argument("-v", "--verbeux", action="store_true")
-    args = ap.parse_args()
-    logging.basicConfig(level=logging.DEBUG if args.verbeux else logging.INFO,
-                        format="%(levelname)s %(message)s")
-    cfg = charger_config(args.config)
-    service = Service(cfg)
     prefixe = cfg["mqtt"]["prefixe"]
-
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="collecteur-capteur")
     if cfg["mqtt"]["utilisateur"]:
         client.username_pw_set(cfg["mqtt"]["utilisateur"], cfg["mqtt"]["mot_de_passe"])
@@ -458,13 +603,31 @@ def main() -> None:
     client.reconnect_delay_set(1, 60)
     client.connect_async(cfg["mqtt"]["hote"], int(cfg["mqtt"]["port"]))
     client.loop_start()
+    return client
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("-c", "--config", help="fichier TOML (voir config.example.toml)")
+    ap.add_argument("-v", "--verbeux", action="store_true")
+    ap.add_argument("--sans-mqtt", action="store_true",
+                    help="ne pas se connecter au broker (consulter une base existante, démo)")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.DEBUG if args.verbeux else logging.INFO,
+                        format="%(levelname)s %(message)s")
+    cfg = charger_config(args.config)
+    service = Service(cfg)
+
+    client = None
+    if not args.sans_mqtt:
+        client = demarrer_mqtt(cfg, service)
 
     serveur = None
     if cfg["api"]["active"]:
         serveur = ThreadingHTTPServer((cfg["api"]["adresse"], int(cfg["api"]["port"])),
                                       fabriquer_handler(service))
         threading.Thread(target=serveur.serve_forever, daemon=True).start()
-        log.info("API sur http://%s:%s/api/live", cfg["api"]["adresse"], cfg["api"]["port"])
+        log.info("site et API sur http://%s:%s/", cfg["api"]["adresse"], cfg["api"]["port"])
 
     arret = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: arret.set())
@@ -477,8 +640,9 @@ def main() -> None:
         log.debug("%d minutes écrites", n)
 
     log.info("arrêt : écriture des données en mémoire")
-    client.loop_stop()
-    client.disconnect()
+    if client:
+        client.loop_stop()
+        client.disconnect()
     if serveur:
         serveur.shutdown()
     service.vider(tout=True)

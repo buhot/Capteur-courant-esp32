@@ -15,6 +15,10 @@ id capteur >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbi
 install -d -o capteur -g capteur /var/lib/capteur-courant
 install -d /opt/capteur-courant /etc/capteur-courant
 install -m 644 "$ICI/collecteur.py" /opt/capteur-courant/collecteur.py
+# site d'analyse (servi par le collecteur sur le port 8080) : remplacé à chaque installation
+rm -rf /opt/capteur-courant/site
+cp -r "$ICI/site" /opt/capteur-courant/site
+chmod -R a+rX /opt/capteur-courant/site
 python3 -m venv /opt/capteur-courant/venv
 /opt/capteur-courant/venv/bin/pip install -q -r "$ICI/requirements.txt"
 
@@ -45,3 +49,4 @@ systemctl daemon-reload
 systemctl enable --now capteur-collecteur
 echo ">> Installé. Suivi : journalctl -u capteur-collecteur -f"
 echo ">> Test : curl http://localhost:8080/api/sante"
+echo ">> Site : http://<adresse du Raspberry>:8080/"

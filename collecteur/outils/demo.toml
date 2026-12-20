@@ -1,0 +1,14 @@
+# Configuration pour essayer le site avec la base simulée (outils/generer_demo.py).
+# python3 collecteur.py --sans-mqtt -c outils/demo.toml   puis   http://localhost:8080/
+[stockage]
+base = "demo.sqlite"
+
+[tarif]
+fuseau = "Europe/Paris"
+heures_creuses = ["22:30-06:30"]
+# prix_kwh_hp = 0.0   # mettre les prix TTC de votre facture pour afficher les coûts
+# prix_kwh_hc = 0.0
+
+[api]
+adresse = "127.0.0.1"
+port = 8080
