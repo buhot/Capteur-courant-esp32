@@ -62,9 +62,11 @@ puissance active et le facteur de puissance.
 
 ### Fonctionnement
 
-- Toutes les secondes, une fenêtre de 10 périodes secteur (200 ms) est échantillonnée :
-  à chaque tour, VMID, la tension et les 3 pinces sont lues (`analogReadMilliVolts`,
-  calibrage d'usine de l'ADC), VMID est retiré, puis la moyenne de la fenêtre.
+- Toutes les secondes, une fenêtre de 10 périodes secteur (200 ms) est échantillonnée
+  (`analogReadMilliVolts`, calibrage d'usine de l'ADC). La composante continue (VMID) est
+  retirée par la moyenne de la fenêtre ; VMID est lu à part pour le diagnostic seulement.
+- Le bruit propre de chaque voie (mesuré pince vide) est retiré en quadrature :
+  I = √(I_mesuré² − bruit²), et 0 est affiché juste au-dessus du bruit.
 - Courant efficace, puissance et énergie cumulée (depuis le démarrage) par voie.
 - Toutes les 10 s, la moyenne est publiée sur `capteur/<DEVICE_ID>/mesures` (JSON).
   L'état `en_ligne` / `hors_ligne` est sur `capteur/<DEVICE_ID>/etat`.
@@ -90,7 +92,7 @@ est gardé en mémoire flash. Commande `aide` pour la liste, `etat` pour tout vo
 | Constante | Valeur de départ | D'où elle vient | Comment la régler |
 | --- | --- | --- | --- |
 | `ICAL` (par voie) | 30 A/V | Fiche YHDC : 30 A → 1 V | Charge connue sur la voie, lire le courant avec une pince ampèremétrique, taper `cal i1 4.20` (voie 1, 4,20 A lus) |
-| `BRUIT` | 0 A | — | Pince sans câble, noter le courant affiché, taper `cal bruit <valeur un peu au-dessus>` |
+| `BRUIT` (par voie) | 0 A | — | Pinces fermées à vide, taper `cal bruit auto` : le bruit de chaque voie est mesuré puis retiré en quadrature |
 | `VCAL` | 235,1 | 9,2 (pont 82 k/10 k) × 230/9 | Transfo branché (en dernier), mesurer la tension d'une prise au multimètre, taper `cal v 231.5` |
 | `PHASECAL` | 1,0 (aucune correction) | — | Avec une charge résistive (bouilloire), ajuster `cal ph 1.05`, `1.10`… jusqu'à un facteur de puissance de ~1,00 |
 
@@ -176,6 +178,8 @@ cd collecteur && python3 -m unittest discover -s tests
 - Passage à 8 voies (ESP32-S3 ou ATM90E32) après le test.
 
 ## Journal des changements
+
+- **0.1.2 (20/12/2026)** : ~1 A affiché pince vide. VMID n'est plus soustrait échantillon par échantillon (sa lecture ajoutait du bruit) ; bruit mesuré par voie (`cal bruit auto`) et retiré en quadrature au lieu d'un simple seuil.
 
 - **0.1.1 (20/12/2026)** : le calibrage `cal iN` utilise le courant avant plancher de bruit (un plancher trop haut bloquait le calibrage) ; `etat` affiche les deux valeurs ; ordre de calibrage : ICAL puis bruit.
 

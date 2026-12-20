@@ -36,7 +36,7 @@
   #include "secrets.example.h"
 #endif
 
-#define VERSION_FW "0.1.1"
+#define VERSION_FW "0.1.2"
 
 // ---------------------------------------------------------------------------
 //  Calibrage courant (modifiable par le moniteur série, gardé en NVS)
@@ -45,7 +45,7 @@ struct Calibrage {
   float ical[NB_VOIES];
   float vcal;
   float phasecal;
-  float bruitA;
+  float bruitA[NB_VOIES];        // bruit propre de chaque voie, pince vide (A efficaces)
 };
 Calibrage cal;
 Preferences prefs;
@@ -55,7 +55,7 @@ void calibrageParDefaut() {
   for (int k = 0; k < NB_VOIES; k++) cal.ical[k] = ic[k];
   cal.vcal = VCAL_DEFAUT;
   cal.phasecal = PHASECAL_DEFAUT;
-  cal.bruitA = BRUIT_DEFAUT_A;
+  for (int k = 0; k < NB_VOIES; k++) cal.bruitA[k] = BRUIT_DEFAUT_A;
 }
 
 void chargerCalibrage() {
@@ -68,7 +68,11 @@ void chargerCalibrage() {
     }
     cal.vcal = prefs.getFloat("v", cal.vcal);
     cal.phasecal = prefs.getFloat("ph", cal.phasecal);
-    cal.bruitA = prefs.getFloat("bruit", cal.bruitA);
+    const float bruitCommun = prefs.getFloat("bruit", BRUIT_DEFAUT_A);   // ancien réglage (v0.1.x)
+    for (int k = 0; k < NB_VOIES; k++) {
+      char cle[8]; snprintf(cle, sizeof(cle), "b%d", k + 1);
+      cal.bruitA[k] = prefs.getFloat(cle, bruitCommun);
+    }
   }
   prefs.end();
 }
@@ -81,7 +85,10 @@ void sauverCalibrage() {
   }
   prefs.putFloat("v", cal.vcal);
   prefs.putFloat("ph", cal.phasecal);
-  prefs.putFloat("bruit", cal.bruitA);
+  for (int k = 0; k < NB_VOIES; k++) {
+    char cle[8]; snprintf(cle, sizeof(cle), "b%d", k + 1);
+    prefs.putFloat(cle, cal.bruitA[k]);
+  }
   prefs.putBool("ok", true);
   prefs.end();
 }
@@ -127,17 +134,20 @@ void mesurerFenetre(Fenetre &f) {
       const int brut = analogReadMilliVolts(PIN_TENSION);
       if (brut < f.minMv[0]) f.minMv[0] = brut;
       if (brut > f.maxMv[0]) f.maxMv[0] = brut;
-      v = (float)(brut - mid);
+      v = (float)brut;   // la composante continue est retirée par la variance
       // correction de déphasage par interpolation (méthode EmonLib)
+      if (n == 0) vPrec = v;   // premier échantillon : pas de précédent
       vCorr = vPrec + cal.phasecal * (v - vPrec);
       vPrec = v;
-      sV += v; sV2 += (double)v * v;
+      sV += vCorr; sV2 += (double)vCorr * vCorr;
     }
     for (int k = 0; k < NB_VOIES; k++) {
       const int brut = analogReadMilliVolts(PIN_CT[k]);
       if (brut < f.minMv[k + 1]) f.minMv[k + 1] = brut;
       if (brut > f.maxMv[k + 1]) f.maxMv[k + 1] = brut;
-      const float i = (float)(brut - mid);
+      // On ne retire PAS VMID échantillon par échantillon : sa lecture ajoute son
+      // propre bruit d'ADC. La moyenne de la fenêtre (variance) retire le continu.
+      const float i = (float)brut;
       sI[k] += i; sI2[k] += (double)i * i;
       if (avecTension) sVI[k] += (double)vCorr * i;
     }
@@ -159,9 +169,13 @@ void mesurerFenetre(Fenetre &f) {
   for (int k = 0; k < NB_VOIES; k++) {
     double moyI = sI[k] / n;
     double iRmsMv = sqrt(fmax(0.0, sI2[k] / n - moyI * moyI));
-    float irms = (float)(iRmsMv / 1000.0 * cal.ical[k]);
-    f.irmsBrut[k] = irms;
-    if (irms < cal.bruitA) irms = 0;
+    const float brutA = (float)(iRmsMv / 1000.0 * cal.ical[k]);
+    f.irmsBrut[k] = brutA;
+    // Le bruit s'ajoute en quadrature (valeurs efficaces de signaux indépendants) :
+    // I_reel = racine(I_mesure^2 - I_bruit^2). Juste au-dessus du bruit, on affiche 0.
+    const float b = cal.bruitA[k];
+    float irms = brutA;
+    if (b > 0) irms = (brutA <= b * SEUIL_BRUIT) ? 0.0f : sqrtf(brutA * brutA - b * b);
     f.irms[k] = irms;
     f.s[k] = f.vrms * irms;
     if (f.vMesuree && irms > 0) {
@@ -327,7 +341,8 @@ void afficherAide() {
     "  cal i1 4.20       pince 1 : courant de reference lu (A) -> ajuste ICAL\n"
     "  cal v 231.5       tension de reference lue au multimetre (V) -> ajuste VCAL\n"
     "  cal ph 1.10       fixe PHASECAL (1.0 = sans correction)\n"
-    "  cal bruit 0.05    fixe le plancher de bruit (A)\n"
+    "  cal bruit auto    pinces VIDES : mesure le bruit de chaque voie (2 s)\n"
+    "  cal bruit 0       supprime la correction de bruit (toutes les voies)\n"
     "  cal set i2 29.4   fixe directement un coefficient (i1..i3, v)\n"
     "  cal reset         revient aux valeurs de config.h\n"
     "  zero              remet les compteurs d'energie a zero"));
@@ -336,13 +351,13 @@ void afficherAide() {
 void afficherEtat() {
   Serial.printf("FW %s  id=%s  ech/fenetre=%d  retards=%d  VMID=%d mV\n",
     VERSION_FW, DEVICE_ID, derniere.nbEch, derniere.nbRetards, derniere.vmidMv);
-  Serial.printf("Tension %.1f V (%s)  VCAL=%.3f  PHASECAL=%.3f  bruit=%.3f A\n",
-    derniere.vrms, derniere.vMesuree ? "mesuree" : "nominale, estimee", cal.vcal, cal.phasecal, cal.bruitA);
+  Serial.printf("Tension %.1f V (%s)  VCAL=%.3f  PHASECAL=%.3f\n",
+    derniere.vrms, derniere.vMesuree ? "mesuree" : "nominale, estimee", cal.vcal, cal.phasecal);
   if (PIN_TENSION >= 0)
     Serial.printf("  entree tension brute min/max = %d / %d mV\n", derniere.minMv[0], derniere.maxMv[0]);
   for (int k = 0; k < NB_VOIES; k++) {
-    Serial.printf("Voie %d %-10s I=%.3f A (avant bruit %.3f)  P=%.1f W  S=%.1f VA  ICAL=%.3f  brut %d..%d mV  E=%.1f Wh\n",
-      k + 1, NOM_VOIE[k], derniere.irms[k], derniere.irmsBrut[k], derniere.p[k], derniere.s[k], cal.ical[k],
+    Serial.printf("Voie %d %-10s I=%.3f A (brut %.3f, bruit %.3f)  P=%.1f W  S=%.1f VA  ICAL=%.3f  ADC %d..%d mV  E=%.1f Wh\n",
+      k + 1, NOM_VOIE[k], derniere.irms[k], derniere.irmsBrut[k], cal.bruitA[k], derniere.p[k], derniere.s[k], cal.ical[k],
       derniere.minMv[k + 1], derniere.maxMv[k + 1], energieWh[k]);
     if (derniere.minMv[k + 1] < 150 || derniere.maxMv[k + 1] > 3000)
       Serial.println("  /!\\ signal proche des limites de l'ADC : risque d'ecretage");
@@ -360,6 +375,24 @@ void traiterCommande(String l) {
   if (l == "cal reset") {
     calibrageParDefaut(); sauverCalibrage();
     Serial.println("calibrage remis aux valeurs de config.h"); return;
+  }
+  if (l == "cal bruit auto") {
+    Serial.println("mesure du bruit, pinces vides, 2 s...");
+    double somme[NB_VOIES] = {0};
+    Fenetre f;
+    for (int r = 0; r < 10; r++) {
+      mesurerFenetre(f);
+      for (int k = 0; k < NB_VOIES; k++) somme[k] += (double)f.irmsBrut[k] * f.irmsBrut[k];
+    }
+    for (int k = 0; k < NB_VOIES; k++) {
+      cal.bruitA[k] = (float)sqrt(somme[k] / 10);    // moyenne quadratique
+      Serial.printf("bruit voie %d = %.3f A\n", k + 1, cal.bruitA[k]);
+      if (cal.bruitA[k] > 0.5f)
+        Serial.println("  /!\\ bruit eleve : pince vraiment vide ? alimentation USB du PC ? fils de pince le long de cables secteur ?");
+    }
+    sauverCalibrage();
+    Serial.println("enregistre en memoire flash");
+    return;
   }
   char a[8] = {0}, b[8] = {0}; float x = 0;
   if (sscanf(l.c_str(), "cal set %7s %f", a, &x) == 2 && x > 0) {
@@ -385,7 +418,7 @@ void traiterCommande(String l) {
     } else if (strcmp(b, "ph") == 0) {
       cal.phasecal = x;
     } else if (strcmp(b, "bruit") == 0) {
-      cal.bruitA = x;
+      for (int k = 0; k < NB_VOIES; k++) cal.bruitA[k] = x;
     } else { Serial.println("commande inconnue, taper : aide"); return; }
     sauverCalibrage();
     Serial.println("enregistre en memoire flash");

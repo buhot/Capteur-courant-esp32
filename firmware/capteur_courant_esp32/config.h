@@ -78,10 +78,12 @@ static const bool INVERSER_VOIE[NB_VOIES] = { false, false, false };
 //  à résistance) : le facteur de puissance affiché doit être ~1,00.
 #define PHASECAL_DEFAUT  1.0f                        // À RÉGLER (si entrée tension)
 
-//  Plancher de bruit : en dessous, le courant est forcé à 0. Valeur de départ
-//  0 = pas de filtrage. Mesurer le courant affiché pince ouverte (aucun câble),
-//  puis mettre une valeur un peu au-dessus (commande « cal bruit <A> »).
+//  Bruit propre de chaque voie (A efficaces mesurés pince vide). Il est retiré
+//  en quadrature : I = racine(I_mesure^2 - bruit^2), et 0 est affiché tant que
+//  la mesure reste sous bruit x SEUIL_BRUIT. Valeur de départ 0 = pas de
+//  correction. Se règle pinces vides avec la commande « cal bruit auto ».
 #define BRUIT_DEFAUT_A   0.0f                        // À RÉGLER
+#define SEUIL_BRUIT      1.2f
 
 //  Sans entrée tension, la puissance est estimée = TENSION_NOMINALE x I
 //  (puissance apparente, facteur de puissance inconnu).
