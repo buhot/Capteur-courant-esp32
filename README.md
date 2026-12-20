@@ -48,11 +48,11 @@ en JSON pour la future application smartphone. Coût logiciel : 0 €.
 
 | Signal | Broche par défaut | Réglage |
 | --- | --- | --- |
-| VMID (point milieu R1/R2) | GPIO36 (SP / VP) | `PIN_VMID` |
-| Pince 1 (PAC) | GPIO39 (SN / VN), ou GPIO32 selon votre câblage final | `PIN_CT[0]` |
+| Tension (point ADC_V, via R5) | GPIO36 (SP / VP) | `PIN_TENSION` |
+| VMID (point milieu R1/R2) | non relié à l'ESP32 (continu retiré par calcul) | `PIN_VMID = -1` |
+| Pince 1 (PAC) | GPIO39 (SN / VN) | `PIN_CT[0]` |
 | Pince 2 (cuisine) | GPIO34 | `PIN_CT[1]` |
 | Pince 3 (éclairage) | GPIO35 | `PIN_CT[2]` |
-| Entrée tension (transfo, point ADC_V entre R3 et R4) | GPIO33 depuis la v0.1.3 (`-1` pour la désactiver) | `PIN_TENSION` |
 | OLED SDA / SCL | GPIO21 / GPIO22, adresse 0x3C (ou 0x3D) | `PIN_SDA`, `PIN_SCL`, `OLED_ADRESSE` |
 
 Tant que `PIN_TENSION = -1` (ou que le transfo n'est pas branché), la puissance
@@ -178,6 +178,8 @@ cd collecteur && python3 -m unittest discover -s tests
 - Passage à 8 voies (ESP32-S3 ou ATM90E32) après le test.
 
 ## Journal des changements
+
+- **0.1.4 (20/12/2026)** : broches alignées sur le schéma de câblage : tension sur GPIO36 (SP), VMID non relié (la v0.1.3 plaçait à tort la tension sur GPIO33 et VMID sur GPIO36).
 
 - **0.1.3 (20/12/2026)** : entrée tension activée sur GPIO33 ; `cal v` fonctionne même si le coefficient de départ est très faux ; `etat` affiche la tension calculée, le facteur de puissance par voie et alerte si l'entrée tension écrête.
 

@@ -21,16 +21,21 @@
 // ---------------------------------------------------------------------------
 //  Broches (toutes sur l'ADC1 : l'ADC2 est inutilisable quand le Wi-Fi tourne)
 // ---------------------------------------------------------------------------
-//  GPIO36 = « SP » / VP sur la sérigraphie, GPIO39 = « SN » / VN.
-#define PIN_VMID         36     // point milieu VMID (pont R1/R2), sert de zéro
+//  Correspondance avec le schéma schema-cablage-esp32-oled :
+//    GPIO36 = « SP » (VP) : tension (point ADC_V, via R5)
+//    GPIO39 = « SN » (VN) : pince 1   GPIO34 = « G34 » : pince 2   GPIO35 = « G35 » : pince 3
+//  VMID n'est relié à aucune broche de l'ESP32 dans le schéma : la composante
+//  continue est retirée par calcul. Mettre une broche ADC1 libre ici seulement
+//  si VMID est câblé dessus (affichage de diagnostic dans « etat »).
+#define PIN_VMID         -1
 #define NB_VOIES         3
 //  Pince 1 : GPIO39 (SN) ou GPIO32 selon votre choix final de câblage.
 static const int PIN_CT[NB_VOIES] = { 39, 34, 35 };
 
-//  Entrée tension (transfo CA via R3/R4, point ADC_V du schéma) : GPIO33.
-//  Remettre -1 pour revenir à la puissance ESTIMÉE (TENSION_NOMINALE x I),
-//  par exemple si le transfo est débranché.
-#define PIN_TENSION      33
+//  Entrée tension (transfo CA via R3/R4, point ADC_V du schéma) : GPIO36 (SP).
+//  Transfo débranché, la tension est automatiquement remplacée par
+//  TENSION_NOMINALE (puissance estimée). -1 désactive complètement l'entrée.
+#define PIN_TENSION      36
 
 //  Noms courts affichés sur l'OLED (10 caractères max) et envoyés au Raspberry
 static const char* NOM_VOIE[NB_VOIES] = { "PAC", "Cuisine", "Eclairage" };

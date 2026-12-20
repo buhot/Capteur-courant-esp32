@@ -36,7 +36,7 @@
   #include "secrets.example.h"
 #endif
 
-#define VERSION_FW "0.1.3"
+#define VERSION_FW "0.1.4"
 
 // ---------------------------------------------------------------------------
 //  Calibrage courant (modifiable par le moniteur série, gardé en NVS)
@@ -126,8 +126,7 @@ void mesurerFenetre(Fenetre &f) {
     prochain += PERIODE_ECH_US;
     if ((int32_t)(micros() - prochain) > 0) retards++;   // on n'arrive pas à suivre
 
-    const int mid = analogReadMilliVolts(PIN_VMID);
-    sMid += mid;
+    if (PIN_VMID >= 0) sMid += analogReadMilliVolts(PIN_VMID);   // diagnostic seulement
 
     float v = 0, vCorr = 0;
     if (avecTension) {
@@ -156,7 +155,7 @@ void mesurerFenetre(Fenetre &f) {
 
   f.nbEch = n;
   f.nbRetards = retards;
-  f.vmidMv = n ? (int)(sMid / n) : 0;
+  f.vmidMv = (n && PIN_VMID >= 0) ? (int)(sMid / n) : -1;   // -1 = VMID non relié à l'ESP32
   if (n == 0) return;
 
   // tension efficace (mV à l'ADC -> V secteur)
