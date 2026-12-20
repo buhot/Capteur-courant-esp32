@@ -1,0 +1,62 @@
+# Service cloud du capteur de courant (version sans Raspberry).
+# RIEN n'est créé ni déployé tant que les commandes de la partie 5 du README
+# ne sont pas lancées à la main, avec un compte Cloudflare.
+#
+# Un déploiement = un foyer : une base D1 et une liste d'accès par foyer.
+#   npx wrangler deploy               -> foyer par défaut (chez Vincent, plus tard)
+#   npx wrangler deploy --env ami     -> foyer de l'ami (test)
+
+name = "capteur-courant"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+preview_urls = false
+
+[assets]
+directory = "../collecteur/site"          # même site et même appli que sur le Raspberry
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "capteur-courant"
+database_id = "A_REMPLIR"                 # donné par « wrangler d1 create » (README, partie 5)
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["17 3 * * *"]                    # ménage quotidien (03:17 UTC)
+
+[vars]
+FUSEAU = "Europe/Paris"
+HEURES_CREUSES = "22:30-06:30"            # plages locales, séparées par des virgules
+PRIX_KWH_HP = ""                          # prix TTC de la facture ; vide = coûts non affichés
+PRIX_KWH_HC = ""
+CONSERVATION_MINUTES_JOURS = "90"         # détail minute
+CONSERVATION_JOURS_JOURS = "400"          # totaux journaliers
+ACCESS_EQUIPE = ""                        # nom d'équipe Cloudflare Access (xxx.cloudflareaccess.com)
+ACCESS_AUD = ""                           # « Application Audience (AUD) Tag » de l'application Access
+
+# --- Foyer de l'ami (test) : base et accès séparés ---------------------------
+[env.ami]
+name = "capteur-courant-ami"
+workers_dev = true
+preview_urls = false
+
+[[env.ami.d1_databases]]
+binding = "DB"
+database_name = "capteur-courant-ami"
+database_id = "A_REMPLIR"
+migrations_dir = "migrations"
+
+[env.ami.triggers]
+crons = ["17 3 * * *"]
+
+[env.ami.vars]
+FUSEAU = "Europe/Paris"
+HEURES_CREUSES = "22:30-06:30"            # à remplacer par les plages du contrat de l'ami
+PRIX_KWH_HP = ""
+PRIX_KWH_HC = ""
+CONSERVATION_MINUTES_JOURS = "90"
+CONSERVATION_JOURS_JOURS = "400"
+ACCESS_EQUIPE = ""
+ACCESS_AUD = ""

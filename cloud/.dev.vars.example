@@ -1,0 +1,4 @@
+# Copier en .dev.vars pour « npx wrangler dev » (essai sur le PC, sans compte).
+# .dev.vars n'est jamais envoyé chez Cloudflare et n'est pas versionné.
+CLES_BOITIERS = "demo:cle-de-test-locale-0123456789abcdef"
+AUTH_LOCALE = "1"
