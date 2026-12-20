@@ -227,6 +227,7 @@ cd collecteur && python3 -m unittest discover -s tests
 - **Collecteur 0.2.0 + site 0.1 (20/12/2026)** : site d'analyse servi sur le port 8080 (en direct, journée,
   historique, réglages) ; nouvelles routes `/api/heures`, `/api/voies` (lecture et renommage des pinces),
   `/api/tarif` ; prix du kWh optionnels dans la configuration ; option `--sans-mqtt` et base de démonstration.
+  L'installateur redémarre le service, pour qu'une mise à jour prenne effet sans commande en plus.
   Le firmware ne change pas.
 
 - **0.1.4 (20/12/2026)** : broches alignées sur le schéma de câblage : tension sur GPIO36 (SP), VMID non relié (la v0.1.3 plaçait à tort la tension sur GPIO33 et VMID sur GPIO36).

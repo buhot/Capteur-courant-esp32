@@ -46,7 +46,9 @@ systemctl restart mosquitto
 
 install -m 644 "$ICI/deploiement/capteur-collecteur.service" /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now capteur-collecteur
+systemctl enable capteur-collecteur
+# restart (et pas seulement --now) pour charger la nouvelle version lors d'une mise à jour
+systemctl restart capteur-collecteur
 echo ">> Installé. Suivi : journalctl -u capteur-collecteur -f"
 echo ">> Test : curl http://localhost:8080/api/sante"
 echo ">> Site : http://<adresse du Raspberry>:8080/"
