@@ -27,11 +27,10 @@
 //  Pince 1 : GPIO39 (SN) ou GPIO32 selon votre choix final de câblage.
 static const int PIN_CT[NB_VOIES] = { 39, 34, 35 };
 
-//  Entrée tension (transfo 9 V CA via R3/R4). Laisser -1 tant que le transfo
-//  n'est pas câblé : la puissance est alors ESTIMÉE avec TENSION_NOMINALE.
-//  Mettre 32 ou 33 (ADC1) quand l'entrée tension est câblée (33 si la pince 1
-//  est déjà sur 32).
-#define PIN_TENSION      -1
+//  Entrée tension (transfo CA via R3/R4, point ADC_V du schéma) : GPIO33.
+//  Remettre -1 pour revenir à la puissance ESTIMÉE (TENSION_NOMINALE x I),
+//  par exemple si le transfo est débranché.
+#define PIN_TENSION      33
 
 //  Noms courts affichés sur l'OLED (10 caractères max) et envoyés au Raspberry
 static const char* NOM_VOIE[NB_VOIES] = { "PAC", "Cuisine", "Eclairage" };
@@ -69,8 +68,11 @@ static const bool INVERSER_VOIE[NB_VOIES] = { false, false, false };
 
 //  Tension : V_secteur = V_adc x (R3+R4)/R4 x (230 / V_secondaire).
 //  Avec R3 = 82 kΩ, R4 = 10 kΩ et un secondaire à 9 V pile :
-//  9,2 x 230/9 = 235,1. Mais un adaptateur 9 V CA à vide sort souvent plus de
-//  9 V : la seule valeur fiable vient du calibrage « cal v <volts du multimètre> ».
+//  9,2 x 230/9 = 235,1. Pour un autre transfo : 9,2 x 230 / (tension du
+//  secondaire). Un adaptateur CA à vide sort souvent plus que sa tension
+//  nominale : la seule valeur fiable vient de « cal v <volts du multimètre> ».
+//  NB : si un calibrage a déjà été enregistré, la valeur en mémoire flash
+//  prime sur celle-ci ; « cal v » la corrige dans tous les cas.
 #define VCAL_DEFAUT      235.1f                      // V secteur par V à l'ADC — À RÉGLER
 
 //  Déphasage tension/courant (transfo + lecture séquentielle). 1,0 = aucune

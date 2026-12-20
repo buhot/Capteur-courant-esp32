@@ -36,7 +36,7 @@
   #include "secrets.example.h"
 #endif
 
-#define VERSION_FW "0.1.2"
+#define VERSION_FW "0.1.3"
 
 // ---------------------------------------------------------------------------
 //  Calibrage courant (modifiable par le moniteur série, gardé en NVS)
@@ -163,6 +163,7 @@ void mesurerFenetre(Fenetre &f) {
   double moyV = sV / n;
   double vRmsMv = avecTension ? sqrt(fmax(0.0, sV2 / n - moyV * moyV)) : 0.0;
   float vrms = (float)(vRmsMv / 1000.0 * cal.vcal);
+  f.vrmsBrut = vrms;
   f.vMesuree = avecTension && vrms >= TENSION_MIN_VALIDE;
   f.vrms = f.vMesuree ? vrms : TENSION_NOMINALE;
 
@@ -353,8 +354,17 @@ void afficherEtat() {
     VERSION_FW, DEVICE_ID, derniere.nbEch, derniere.nbRetards, derniere.vmidMv);
   Serial.printf("Tension %.1f V (%s)  VCAL=%.3f  PHASECAL=%.3f\n",
     derniere.vrms, derniere.vMesuree ? "mesuree" : "nominale, estimee", cal.vcal, cal.phasecal);
+  if (PIN_TENSION >= 0) {
+    Serial.printf("  tension calculee %.1f V (valide au-dessus de %.0f V)\n", derniere.vrmsBrut, TENSION_MIN_VALIDE);
+    for (int k = 0; k < NB_VOIES; k++)
+      if (derniere.s[k] > 1) Serial.printf("  voie %d : facteur de puissance %.2f\n", k + 1, derniere.p[k] / derniere.s[k]);
+  }
   if (PIN_TENSION >= 0)
+  {
     Serial.printf("  entree tension brute min/max = %d / %d mV\n", derniere.minMv[0], derniere.maxMv[0]);
+    if (derniere.minMv[0] < 150 || derniere.maxMv[0] > 3000)
+      Serial.println("  /!\\ tension proche des limites de l'ADC : risque d'ecretage, la mesure sera fausse");
+  }
   for (int k = 0; k < NB_VOIES; k++) {
     Serial.printf("Voie %d %-10s I=%.3f A (brut %.3f, bruit %.3f)  P=%.1f W  S=%.1f VA  ICAL=%.3f  ADC %d..%d mV  E=%.1f Wh\n",
       k + 1, NOM_VOIE[k], derniere.irms[k], derniere.irmsBrut[k], cal.bruitA[k], derniere.p[k], derniere.s[k], cal.ical[k],
@@ -412,8 +422,12 @@ void traiterCommande(String l) {
       cal.ical[k] *= x / derniere.irmsBrut[k];
       Serial.printf("ICAL voie %d = %.3f\n", k + 1, cal.ical[k]);
     } else if (strcmp(b, "v") == 0) {
-      if (!derniere.vMesuree) { Serial.println("pas de tension mesuree (PIN_TENSION = -1 ou transfo absent)"); return; }
-      cal.vcal *= x / derniere.vrms;
+      // calibrage sur la valeur brute : marche même si le coefficient de départ est très faux
+      if (PIN_TENSION < 0 || derniere.vrmsBrut < 1.0f) {
+        Serial.println("pas de tension mesuree : PIN_TENSION = -1 ou transfo non branche");
+        return;
+      }
+      cal.vcal *= x / derniere.vrmsBrut;
       Serial.printf("VCAL = %.3f\n", cal.vcal);
     } else if (strcmp(b, "ph") == 0) {
       cal.phasecal = x;
