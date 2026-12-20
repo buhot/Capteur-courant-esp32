@@ -298,6 +298,10 @@ Source : [assistance Free, réseau privé VPN sur la Freebox](https://assistance
 - Calibrage sur le prototype, puis test en conditions réelles (pose tableau par un électricien).
 - Site d'analyse : conseils d'optimisation (heures creuses, talon de veille), comparaison avec la facture,
   puis dans l'appli smartphone. Logo définitif de l'appli (fourni par Vincent).
+- **Reste à faire sur la Freebox** (mis en pause le 20/12/2026, à reprendre avec Vincent) : activer le
+  serveur VPN WireGuard, créer un utilisateur par téléphone, scanner le QR code, vérifier le nom
+  `hd.free.fr` (`nslookup`), supprimer toute redirection de port ou DMZ vers le Raspberry, puis tester en 4G
+  (section 5). Aucun serveur extérieur : tout reste sur le Raspberry de la maison.
 - Passage à 8 voies (ESP32-S3 ou ATM90E32) après le test.
 
 ## Journal des changements
