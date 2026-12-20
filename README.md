@@ -3,14 +3,15 @@
 Boîtier de mesure de la consommation électrique par circuit : un ESP32 lit
 3 pinces ampèremétriques SCT-013-030, affiche les valeurs sur un mini écran OLED
 et les envoie toutes les 10 s, en MQTT, au Raspberry Pi 4 de la maison.
-Le Raspberry stocke les mesures (SQLite, écritures SD limitées) et les expose
-en JSON pour la future application smartphone. Coût logiciel : 0 €.
+Le Raspberry stocke les mesures (SQLite, écritures SD limitées), les expose
+en JSON et sert un **site d'analyse** consultable depuis le réseau de la maison
+(ordinateur ou téléphone). Coût logiciel : 0 €.
 
 ```
  pinces SCT-013-030 ──> ESP32 ──Wi-Fi/MQTT──> Raspberry Pi 4
                          │                     ├─ Mosquitto (broker)
                          └─ OLED 64x48          ├─ collecteur.py ──> SQLite
-                                                └─ API JSON :8080 ──> appli / Home Assistant
+                                                └─ site + API JSON :8080 ──> navigateur / Home Assistant
 ```
 
 > **Sécurité.** Ce dépôt ne concerne que la basse tension. Aucune intervention
@@ -26,10 +27,12 @@ en JSON pour la future application smartphone. Coût logiciel : 0 €.
 | `firmware/capteur_courant_esp32/config.h` | Broches, noms des voies, constantes de calibrage **à régler** |
 | `firmware/capteur_courant_esp32/types.h` | Structures de mesure |
 | `firmware/capteur_courant_esp32/secrets.example.h` | Modèle des identifiants Wi-Fi / MQTT (copier en `secrets.h`) |
-| `collecteur/collecteur.py` | Service Raspberry : MQTT → mémoire → SQLite + API JSON |
+| `collecteur/collecteur.py` | Service Raspberry : MQTT → mémoire → SQLite + API JSON + site |
+| `collecteur/site/` | Site d'analyse (HTML, CSS, JavaScript sans dépendance), servi sur le port 8080 |
 | `collecteur/config.example.toml` | Configuration du service |
 | `collecteur/deploiement/` | Script d'installation, service systemd, configuration Mosquitto |
 | `collecteur/outils/simulateur.py` | Faux boîtier, pour tester le Raspberry sans le prototype |
+| `collecteur/outils/generer_demo.py`, `demo.toml` | Base de démonstration (données simulées) pour essayer le site sur un PC |
 | `collecteur/tests/` | Tests automatiques du collecteur |
 
 ## 1. Firmware ESP32
@@ -130,6 +133,9 @@ environnement Python dans `/opt/capteur-courant`, puis active le service
 dans `/etc/capteur-courant/config.toml` et `sudo systemctl restart capteur-collecteur`.
 
 Vérifier : `journalctl -u capteur-collecteur -f` et `curl http://localhost:8080/api/sante`.
+
+Mettre à jour une installation existante (les données et `config.toml` sont gardés) :
+`git pull && cd collecteur && sudo ./deploiement/installer.sh`.
 Sans le prototype : `python3 outils/simulateur.py -u capteur -p <mot de passe>`.
 
 ### Ménagement de la carte SD
@@ -149,21 +155,59 @@ Sans le prototype : `python3 outils/simulateur.py -u capteur -p <mot de passe>`.
   courant et tension moyens, énergie de la minute (Wh), nombre de messages.
 - `energie_jour` : énergie par jour (date locale) et par voie, séparée heures pleines /
   heures creuses (plages du fichier de config, 22:30-06:30 par défaut).
-- `voies` : nom de chaque voie.
+- `voies` : nom de chaque voie envoyé par le boîtier.
+- `voies_perso` : nom choisi dans le site (prioritaire sur celui du boîtier).
 
 L'énergie vient des cumuls envoyés par l'ESP32 (différence entre deux messages),
 ce qui reste juste si un message se perd ; un redémarrage de l'ESP32 est détecté.
 
-### API JSON (lecture seule, réseau local uniquement)
+### API JSON (réseau local uniquement)
 
 | Route | Contenu |
 | --- | --- |
-| `GET /api/live` | Dernier message de chaque boîtier et son état |
+| `GET /api/live` | Dernier message de chaque boîtier, son état, et le nom affiché de chaque voie |
 | `GET /api/minutes?depuis=<unix>&jusqua=<unix>&appareil=proto1&voie=1` | Mesures minute (24 h par défaut), y compris celles pas encore écrites |
-| `GET /api/jours?depuis=AAAA-MM-JJ` | Énergie journalière HP/HC par voie (31 jours par défaut) |
+| `GET /api/heures?jour=AAAA-MM-JJ&appareil=proto1` | Énergie (HP/HC) et puissance moyenne/max heure par heure d'un jour (aujourd'hui par défaut), y compris les minutes pas encore écrites |
+| `GET /api/jours?depuis=AAAA-MM-JJ&jusqua=AAAA-MM-JJ` | Énergie journalière HP/HC par voie (31 jours par défaut) |
+| `GET /api/voies` | Voies connues : nom du boîtier, nom choisi, nom affiché |
+| `POST /api/voies` (JSON `{"appareil":"proto1","voie":2,"nom":"Four"}`) | Renomme une voie ; `nom` vide = revenir au nom du boîtier. Seule écriture de l'API |
+| `GET /api/tarif` | Plages d'heures creuses et prix du kWh de la configuration |
 | `GET /api/sante` | Version, messages reçus, dernière écriture |
 
-Ne pas ouvrir le port 8080 sur la box internet.
+Ne pas ouvrir le port 8080 sur la box internet : le site et l'API n'ont pas de mot de passe.
+
+## 4. Site d'analyse
+
+Ouvrir `http://<adresse du Raspberry>:8080/` dans un navigateur du réseau local
+(PC ou téléphone). Le site est servi par le collecteur lui-même : rien d'autre à installer,
+aucune bibliothèque chargée depuis internet. Il lit uniquement l'API ci-dessus.
+
+| Vue | Contenu |
+| --- | --- |
+| **En direct** | Puissance et courant de chaque voie, total, tension, état du boîtier ; mise à jour toutes les 10 s |
+| **Journée** | Choix du jour ; énergie heure par heure par voie (barres empilées, heures creuses grisées), courbe de puissance minute, tableau HP/HC, part et pointe par voie |
+| **Historique** | 7 jours, 30 jours, 90 jours ou 1 an ; énergie par jour et par voie, répartition HP/HC, repères (voie la plus consommatrice, jour record, projection annuelle, talon de veille de la veille) |
+| **Réglages** | **Renommer les pinces** (le nom choisi remplace celui du firmware partout, sans reflasher l'ESP32), contrat (heures creuses, prix), état du service |
+
+Le boîtier affiché se choisit en haut à droite (utile quand il y aura plusieurs boîtiers,
+ou pour séparer le simulateur du vrai prototype). Les coûts en euros n'apparaissent
+que si `prix_kwh_hp` et `prix_kwh_hc` sont renseignés dans `config.toml` (prix TTC de la facture).
+Les « repères » sont des calculs sur les mesures, pas encore des conseils d'optimisation.
+
+### Essayer le site sur un PC, sans Raspberry
+
+```bash
+cd collecteur
+python3 outils/generer_demo.py --base demo.sqlite --jours 30   # données SIMULÉES, boîtier « demo »
+python3 collecteur.py --sans-mqtt -c outils/demo.toml
+# puis ouvrir http://localhost:8080/
+```
+
+Sous Windows, remplacer `python3` par `python` (Python 3.11 ou plus récent ; aucune
+bibliothèque à installer en mode `--sans-mqtt`).
+
+`--sans-mqtt` sert aussi à consulter une copie de la base du Raspberry
+(`/var/lib/capteur-courant/mesures.sqlite`) : mettre son chemin dans `demo.toml`.
 
 ### Tests
 
@@ -174,10 +218,17 @@ cd collecteur && python3 -m unittest discover -s tests
 ## Suite prévue
 
 - Calibrage sur le prototype, puis test en conditions réelles (pose tableau par un électricien).
-- Application smartphone branchée sur l'API, conseils d'optimisation (heures creuses).
+- Site d'analyse : conseils d'optimisation (heures creuses, talon de veille), comparaison avec la facture,
+  puis application smartphone (le site s'affiche déjà sur téléphone).
 - Passage à 8 voies (ESP32-S3 ou ATM90E32) après le test.
 
 ## Journal des changements
+
+- **Collecteur 0.2.0 + site 0.1 (20/12/2026)** : site d'analyse servi sur le port 8080 (en direct, journée,
+  historique, réglages) ; nouvelles routes `/api/heures`, `/api/voies` (lecture et renommage des pinces),
+  `/api/tarif` ; prix du kWh optionnels dans la configuration ; option `--sans-mqtt` et base de démonstration.
+  L'installateur redémarre le service, pour qu'une mise à jour prenne effet sans commande en plus.
+  Le firmware ne change pas.
 
 - **0.1.4 (20/12/2026)** : broches alignées sur le schéma de câblage : tension sur GPIO36 (SP), VMID non relié (la v0.1.3 plaçait à tort la tension sur GPIO33 et VMID sur GPIO36).
 

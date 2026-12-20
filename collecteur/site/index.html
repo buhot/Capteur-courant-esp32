@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consommation électrique</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="entete">
+  <h1>Consommation électrique</h1>
+  <label class="choix-appareil">Boîtier
+    <select id="appareil"></select>
+  </label>
+  <nav class="onglets" aria-label="Vues">
+    <a href="#direct" data-vue="direct">En direct</a>
+    <a href="#jour" data-vue="jour">Journée</a>
+    <a href="#historique" data-vue="historique">Historique</a>
+    <a href="#reglages" data-vue="reglages">Réglages</a>
+  </nav>
+</header>
+
+<main>
+  <p id="erreur" class="erreur" hidden></p>
+
+  <!-- En direct -->
+  <section id="vue-direct" class="vue" hidden>
+    <div class="etat-boitier" id="etat-boitier"></div>
+    <div class="tuiles" id="tuiles-direct"></div>
+    <p class="note" id="note-direct"></p>
+  </section>
+
+  <!-- Journée -->
+  <section id="vue-jour" class="vue" hidden>
+    <div class="barre-outils">
+      <button type="button" id="jour-avant" aria-label="Jour précédent">‹</button>
+      <input type="date" id="jour-date">
+      <button type="button" id="jour-apres" aria-label="Jour suivant">›</button>
+      <button type="button" id="jour-auj">Aujourd'hui</button>
+    </div>
+    <div class="tuiles" id="tuiles-jour"></div>
+    <div class="carte">
+      <h2>Énergie heure par heure <span class="sous-titre">kWh, heures creuses sur fond grisé</span></h2>
+      <div class="legende" id="legende-jour"></div>
+      <div class="graphique" id="graph-heures"></div>
+    </div>
+    <div class="carte">
+      <h2>Courbe de puissance <span class="sous-titre">W, moyenne à la minute</span></h2>
+      <div class="legende" id="legende-courbe"></div>
+      <div class="graphique" id="graph-courbe"></div>
+    </div>
+    <div class="carte">
+      <h2>Détail par voie</h2>
+      <div id="table-jour"></div>
+    </div>
+  </section>
+
+  <!-- Historique -->
+  <section id="vue-historique" class="vue" hidden>
+    <div class="barre-outils">
+      <span>Période</span>
+      <div class="segmente" role="group" aria-label="Période">
+        <button type="button" data-jours="7">7 jours</button>
+        <button type="button" data-jours="30" class="actif">30 jours</button>
+        <button type="button" data-jours="90">90 jours</button>
+        <button type="button" data-jours="365">1 an</button>
+      </div>
+    </div>
+    <div class="tuiles" id="tuiles-histo"></div>
+    <div class="carte">
+      <h2>Énergie par jour <span class="sous-titre">kWh</span></h2>
+      <div class="legende" id="legende-histo"></div>
+      <div class="graphique" id="graph-jours"></div>
+    </div>
+    <div class="carte">
+      <h2>Répartition par voie</h2>
+      <div id="table-histo"></div>
+    </div>
+    <div class="carte">
+      <h2>Repères <span class="sous-titre">calculés sur les mesures, pas encore des conseils</span></h2>
+      <ul class="reperes" id="reperes"></ul>
+    </div>
+  </section>
+
+  <!-- Réglages -->
+  <section id="vue-reglages" class="vue" hidden>
+    <div class="carte">
+      <h2>Noms des pinces</h2>
+      <p class="note">Le nom choisi ici remplace celui envoyé par le boîtier, dans tout le site et
+        dans l'historique. Laisser vide pour revenir au nom du boîtier.</p>
+      <form id="form-noms"></form>
+    </div>
+    <div class="carte">
+      <h2>Contrat</h2>
+      <div id="infos-tarif"></div>
+    </div>
+    <div class="carte">
+      <h2>Service</h2>
+      <div id="infos-sante"></div>
+    </div>
+  </section>
+</main>
+
+<div id="infobulle" class="infobulle" role="tooltip" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

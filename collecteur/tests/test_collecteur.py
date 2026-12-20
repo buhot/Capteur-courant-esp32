@@ -111,5 +111,80 @@ class TestStockage(unittest.TestCase):
         self.assertAlmostEqual(r["wh"], 1.0)
 
 
+class TestSiteEtApi(unittest.TestCase):
+    def test_heures_separe_hp_hc(self):
+        t = int(datetime(2026, 12, 19, 22, 0, tzinfo=PARIS).timestamp())   # 22:00 -> 22:59
+        h = Horloge(t)
+        s = service(h)
+        s.agregateur.traiter("capteur/t/mesures", message(1, (0, 0, 0)))
+        for k in range(1, 60):          # 1 Wh par minute et par voie
+            h.t = t + k * 60
+            s.agregateur.traiter("capteur/t/mesures", message(1, (k, k, k)))
+        h.t = t + 3600
+        s.vider()
+        r = s.api_heures({"jour": ["2026-12-19"], "voie": ["1"]})
+        self.assertEqual(len(r["heures"]), 1)
+        x = r["heures"][0]
+        self.assertEqual(x["heure"], "22:00")
+        self.assertAlmostEqual(x["wh_hp"], 29.0)       # minutes 22:01 -> 22:29
+        self.assertAlmostEqual(x["wh_hc"], 30.0)       # minutes 22:30 -> 22:59
+        self.assertEqual(x["nom"], "V1")
+
+    def test_date_invalide(self):
+        s = service(Horloge(T_12H))
+        with self.assertRaises(ValueError):
+            s.api_heures({"jour": ["2026-13-45"]})
+        with self.assertRaises(ValueError):
+            s.api_jours({"depuis": ["'; DROP TABLE"]})
+
+    def test_renommer_voie(self):
+        h = Horloge(T_12H)
+        s = service(h)
+        s.agregateur.traiter("capteur/t/mesures", message(1, (0, 0, 0)))
+        h.t += 70
+        s.vider()
+        s.api_renommer({"appareil": "t", "voie": 2, "nom": "Four"})
+        noms = {(v["appareil"], v["voie"]): v["nom"] for v in s.api_voies()["voies"]}
+        self.assertEqual(noms[("t", 2)], "Four")
+        self.assertEqual(noms[("t", 1)], "V1")
+        self.assertEqual(s.api_live()["noms"]["t/2"], "Four")
+        # le boîtier renvoie son nom : le nom choisi reste prioritaire
+        s.agregateur.traiter("capteur/t/mesures", message(1, (1, 1, 1)))
+        h.t += 70
+        s.vider()
+        self.assertEqual(s.api_jours({"depuis": ["2000-01-01"]})["jours"][1]["nom"], "Four")
+        s.api_renommer({"appareil": "t", "voie": 2, "nom": ""})     # retour au nom du boîtier
+        self.assertEqual({v["voie"]: v["nom"] for v in s.api_voies()["voies"]}[2], "V2")
+
+    def test_serveur_http(self):
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        s = service(Horloge(T_12H))
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), C.fabriquer_handler(s))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        try:
+            page = urllib.request.urlopen(base + "/").read().decode()
+            self.assertIn("<title>Consommation", page)
+            self.assertIn("text/javascript", urllib.request.urlopen(base + "/app.js").headers["Content-Type"])
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(base + "/%2e%2e/collecteur.py")
+            self.assertEqual(e.exception.code, 404)
+            # POST sans JSON refusé, POST JSON accepté
+            req = urllib.request.Request(base + "/api/voies", data=b"appareil=t", method="POST")
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(req)
+            self.assertEqual(e.exception.code, 415)
+            req = urllib.request.Request(base + "/api/voies", method="POST",
+                                         data=json.dumps({"appareil": "t", "voie": 1, "nom": "PAC"}).encode(),
+                                         headers={"Content-Type": "application/json"})
+            r = json.loads(urllib.request.urlopen(req).read())
+            self.assertEqual(r["voies"][0]["nom"], "PAC")
+        finally:
+            srv.shutdown()
+
+
 if __name__ == "__main__":
     unittest.main()

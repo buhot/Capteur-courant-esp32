@@ -16,8 +16,12 @@ conservation_minutes_jours = 400    # détail minute gardé ~13 mois ; totaux jo
 [tarif]
 fuseau = "Europe/Paris"
 heures_creuses = ["22:30-06:30"]    # plages locales de votre contrat (facture EDF)
+# Prix TTC du kWh (€) recopiés de votre facture ; 0 = coûts non affichés dans le site.
+prix_kwh_hp = 0.0
+prix_kwh_hc = 0.0
 
 [api]
 active = true
 adresse = "0.0.0.0"   # réseau local uniquement : ne pas ouvrir ce port sur la box
 port = 8080
+site = ""             # dossier du site ; vide = dossier site/ à côté de collecteur.py
