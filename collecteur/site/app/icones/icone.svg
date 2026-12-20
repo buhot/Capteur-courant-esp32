@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Icône PROVISOIRE de l'appli : sera remplacée par le logo fourni par Vincent.
+       Remplacer ce fichier et les PNG du même dossier (voir README, section Appli). -->
+  <rect width="512" height="512" fill="#257de0"/>
+  <path d="M290 72 150 290h96l-26 150 142-222h-98z" fill="#ffffff"/>
+</svg>

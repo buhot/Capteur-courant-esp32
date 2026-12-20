@@ -29,7 +29,11 @@ from typing import Callable
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
+
+# types que Python ne connaît pas toujours (appli smartphone, site/app/)
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+mimetypes.add_type("text/javascript", ".js")
 log = logging.getLogger("collecteur")
 
 CONFIG_DEFAUT = {
@@ -547,6 +551,13 @@ def fabriquer_handler(service: Service):
             relatif = chemin.lstrip("/") or "index.html"
             cible = (racine_site / relatif).resolve()
             if cible.is_dir():
+                if not chemin.endswith("/"):
+                    # /app -> /app/ : sinon les liens relatifs de la page pointent au mauvais endroit
+                    self.send_response(301)
+                    self.send_header("Location", "/" + relatif.strip("/") + "/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 cible = cible / "index.html"
             if racine_site not in cible.parents or not cible.is_file():
                 self._repondre(404, {"erreur": "introuvable"})
