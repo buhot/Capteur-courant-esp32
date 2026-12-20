@@ -279,10 +279,8 @@ suffit à lui couper l'accès. Le QR code est une clé : ne pas l'envoyer par ma
 
 Si le tunnel ne monte pas :
 
-- l'IP publique a changé : la configuration contient l'adresse de la Freebox. Avec une IPv4
-  « full-stack » (fixe) chez Free, cela n'arrive pas ; sinon, la demander (gratuit) dans l'espace
-  abonné Free, ou mettre comme adresse du serveur le nom de domaine `xxx.freeboxos.fr` que la Freebox
-  peut créer (Paramètres, Nom de domaine), puis régénérer le QR code. Un DynDNS n'est utile qu'à défaut ;
+- adresse du serveur : la Freebox a une **IPv4 fixe full-stack** (vérifié le 20/12/2026), la configuration
+  WireGuard reste donc valable sans DynDNS. Si l'abonnement change un jour d'IP, régénérer le QR code ;
 - le tunnel monte mais l'appli ne répond pas : un pare-feu sur le Raspberry (ufw, iptables) limité à
   `192.168.1.0/24` bloque les téléphones du VPN, qui ont une adresse d'un autre réseau ; autoriser
   aussi ce réseau (visible dans Freebox OS, onglet WireGuard) sur le port 8080.
