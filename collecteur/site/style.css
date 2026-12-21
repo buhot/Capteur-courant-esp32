@@ -40,7 +40,8 @@ body {
   padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--trait);
   position: sticky; top: 0; z-index: 2;
 }
-.entete h1 { font-size: 18px; margin: 0; flex: 1 1 auto; }
+.entete .logo { flex: none; }
+.entete h1 { font-size: 18px; margin: 0; flex: 1 1 0; min-width: 160px; }
 .choix-appareil { color: var(--texte-2); font-size: 13px; display: flex; gap: 6px; align-items: center; }
 .onglets { display: flex; gap: 4px; width: 100%; overflow-x: auto; }
 .onglets a {

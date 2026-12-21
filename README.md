@@ -269,10 +269,10 @@ ne l'autorisent qu'en HTTPS. Les mesures ne sont jamais mises en cache : elles v
 
 | Fichier | Usage |
 | --- | --- |
-| `icone-192.png`, `icone-512.png` | Logo entier, coins transparents (Android, navigateurs) |
+| `icone-192.png`, `icone-512.png` | Logo entier, coins transparents (Android) ; `icone-192.png` sert aussi de logo en haut du site et de l'appli |
 | `icone-180.png` | iPhone : même logo sans transparence, car iOS arrondit lui-même les coins |
 | `icone-maskable-512.png` | Android qui découpe l'icône en rond : sans le cadre doré, fond prolongé jusqu'aux bords, logo dans la zone sûre (cercle de 80 %) |
-| `icone.svg` | En-tête de l'appli et onglet du navigateur : le logo en PNG 256 px intégré (pas un tracé vectoriel) |
+| `icone.svg` | Onglet du navigateur (site et appli) : le logo en PNG 256 px intégré (pas un tracé vectoriel) |
 
 Pour changer de logo, remplacer ces cinq fichiers sous les mêmes noms, puis changer `CACHE` dans `sw.js`
 (`ma-conso-v2`, `v3`…) pour renouveler le cache hors ligne. Un téléphone où l'appli est déjà sur l'écran
@@ -471,7 +471,8 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
 ## Journal des changements
 
 - **Logo de l'appli (21/12/2026)** : logo « Rubriques Domotique » à la place de l'éclair provisoire, dans toutes
-  les tailles d'icône ; cache de l'appli `ma-conso-v2`. Le collecteur, le service cloud et le firmware ne changent pas.
+  les tailles d'icône et en haut des pages du site et de l'appli ; manifeste demandé avec la session, pour être
+  lisible derrière la connexion Cloudflare Access ; cache de l'appli `ma-conso-v2`. Le collecteur, le service cloud et le firmware ne changent pas.
 
 - **Service cloud en ligne (21/12/2026)** : service du test renommé `conso-jb` (avant : `capteur-courant-ami`), base
   `capteur-courant-JB` ; partie 6 réécrite d'après la mise en service réelle. Le code ne change pas.
