@@ -99,13 +99,27 @@ static const bool INVERSER_VOIE[NB_VOIES] = { false, false, false };
 #define TENSION_MIN_VALIDE 100.0f
 
 // ---------------------------------------------------------------------------
-//  Réseau et envoi vers le Raspberry (MQTT)
+//  Réseau : envoi vers le Raspberry (MQTT) et/ou vers le cloud (HTTPS)
 // ---------------------------------------------------------------------------
+//  ENVOI_MQTT  : version maison actuelle, vers le Raspberry (réseau local).
+//  ENVOI_HTTPS : version sans Raspberry, vers le service Cloudflare (dossier cloud/).
+//                L'adresse et la clé du boîtier sont dans secrets.h.
+//  Les deux peuvent être actifs en même temps.
+#define ENVOI_MQTT       true
+#define ENVOI_HTTPS      false
+
 #define MQTT_PORT        1883
 #define MQTT_PREFIXE     "capteur"  // sujets : capteur/<DEVICE_ID>/mesures et /etat
-#define ENVOI_TOUTES_S   10         // moyenne et envoi toutes les 10 s
+//  Moyenne et envoi toutes les 10 s vers le Raspberry. En HTTPS seul, 30 s :
+//  chaque envoi coûte des écritures dans la base cloud (quota gratuit journalier).
+#if ENVOI_HTTPS && !ENVOI_MQTT
+  #define ENVOI_TOUTES_S 30
+#else
+  #define ENVOI_TOUTES_S 10
+#endif
+#define HTTPS_DELAI_MS   8000       // abandon d'un envoi HTTPS au-delà (la mesure reprend ensuite)
 #define HA_DISCOVERY     true       // annonce les capteurs à Home Assistant (MQTT discovery)
 #define HA_PREFIXE       "homeassistant"
 
-// Identifiants Wi-Fi et MQTT : dans secrets.h (non versionné).
+// Identifiants Wi-Fi, MQTT et cloud : dans secrets.h (non versionné).
 // Copier secrets.example.h en secrets.h puis le remplir.

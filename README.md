@@ -7,6 +7,12 @@ Le Raspberry stocke les mesures (SQLite, écritures SD limitées), les expose
 en JSON et sert un **site d'analyse** consultable depuis le réseau de la maison
 (ordinateur ou téléphone). Coût logiciel : 0 €.
 
+Une **deuxième version, sans Raspberry**, est prête à être déployée (partie 6) : le boîtier envoie
+ses mesures en HTTPS à un service Cloudflare (Worker + base D1 hébergée dans l'UE), qui sert le même
+site et la même appli, protégés par une connexion Cloudflare Access. Elle est prévue d'abord pour un
+test chez un ami ; la version Raspberry reste celle de la maison. Rien n'est créé chez Cloudflare tant
+que les étapes de la partie 6 ne sont pas faites à la main.
+
 ```
  pinces SCT-013-030 ──> ESP32 ──Wi-Fi/MQTT──> Raspberry Pi 4
                          │                     ├─ Mosquitto (broker)
@@ -25,10 +31,10 @@ en JSON et sert un **site d'analyse** consultable depuis le réseau de la maison
 
 | Chemin | Rôle |
 | --- | --- |
-| `firmware/capteur_courant_esp32/capteur_courant_esp32.ino` | Programme ESP32 (mesure, OLED, MQTT, calibrage série) |
+| `firmware/capteur_courant_esp32/capteur_courant_esp32.ino` | Programme ESP32 (mesure, OLED, envoi MQTT et/ou HTTPS, calibrage série) |
 | `firmware/capteur_courant_esp32/config.h` | Broches, noms des voies, constantes de calibrage **à régler** |
 | `firmware/capteur_courant_esp32/types.h` | Structures de mesure |
-| `firmware/capteur_courant_esp32/secrets.example.h` | Modèle des identifiants Wi-Fi / MQTT (copier en `secrets.h`) |
+| `firmware/capteur_courant_esp32/secrets.example.h` | Modèle des identifiants Wi-Fi, MQTT et cloud (copier en `secrets.h`) |
 | `collecteur/collecteur.py` | Service Raspberry : MQTT → mémoire → SQLite + API JSON + site |
 | `collecteur/site/` | Site d'analyse (HTML, CSS, JavaScript sans dépendance), servi sur le port 8080 |
 | `collecteur/site/app/` | Appli smartphone « Ma conso » (PWA à ajouter à l'écran d'accueil), icônes dans `app/icones/` |
@@ -37,6 +43,8 @@ en JSON et sert un **site d'analyse** consultable depuis le réseau de la maison
 | `collecteur/outils/simulateur.py` | Faux boîtier, pour tester le Raspberry sans le prototype |
 | `collecteur/outils/generer_demo.py`, `demo.toml` | Base de démonstration (données simulées) pour essayer le site sur un PC |
 | `collecteur/tests/` | Tests automatiques du collecteur |
+| `cloud/` | Version sans Raspberry : service Cloudflare (Worker `src/`, schéma D1 `migrations/`, `wrangler.toml`, tests `test/`) |
+| `cloud/CONSENTEMENT-TEST.md` | Fiche d'information et d'accord à faire signer par le foyer qui teste |
 
 ## 1. Firmware ESP32
 
@@ -45,8 +53,10 @@ en JSON et sert un **site d'analyse** consultable depuis le réseau de la maison
 1. Gestionnaire de cartes : installer **esp32 by Espressif Systems** (version 3.x),
    puis choisir la carte **ESP32 Dev Module**.
 2. Gestionnaire de bibliothèques : installer **PubSubClient** (Nick O'Leary) et **U8g2** (olikraus).
+   (HTTPClient et WiFiClientSecure, pour la version cloud, sont fournis avec la carte.)
 3. Dans le dossier du croquis, copier `secrets.example.h` en `secrets.h` et le
-   remplir (Wi-Fi, adresse IP du Raspberry, compte MQTT). `secrets.h` n'est pas versionné.
+   remplir (Wi-Fi, adresse IP du Raspberry, compte MQTT ; pour la version cloud, adresse
+   du service et clé du boîtier). `secrets.h` n'est pas versionné.
 4. Ouvrir `config.h` et vérifier les broches (voir ci-dessous), puis téléverser.
    Moniteur série : **115200 bauds**, fin de ligne « Nouvelle ligne ».
 
@@ -77,6 +87,14 @@ puissance active et le facteur de puissance.
 - Toutes les 10 s, la moyenne est publiée sur `capteur/<DEVICE_ID>/mesures` (JSON).
   L'état `en_ligne` / `hors_ligne` est sur `capteur/<DEVICE_ID>/etat`.
 - La mesure et l'écran continuent sans Wi-Fi ; la reconnexion est automatique.
+- **Destination des mesures** (`config.h`) : `ENVOI_MQTT` (vers le Raspberry, par défaut) et/ou
+  `ENVOI_HTTPS` (vers le service cloud de la partie 6). En HTTPS seul, l'envoi passe à **30 s**
+  pour rester dans le quota gratuit de la base cloud. Le message JSON est le même dans les deux cas ;
+  en HTTPS il part avec l'en-tête `Authorization: Bearer <CLOUD_CLE>`, et le certificat du serveur
+  est vérifié (autorités racines utilisées par Cloudflare, copiées dans le programme). La commande
+  `etat` affiche le nombre d'envois cloud réussis et le dernier code d'erreur.
+  Un envoi HTTPS bloque la boucle une à deux secondes au plus (8 s en cas de panne réseau) :
+  l'énergie reste juste, car elle est intégrée sur le temps réellement écoulé.
 - Option Home Assistant (`HA_DISCOVERY`) : les capteurs s'annoncent tout seuls
   si un jour Home Assistant est branché sur le même broker.
 
@@ -293,6 +311,133 @@ Si le tunnel ne monte pas :
 
 Source : [assistance Free, réseau privé VPN sur la Freebox](https://assistance.free.fr/articles/1639).
 
+## 6. Version sans Raspberry : service Cloudflare (prête, pas encore déployée)
+
+Prévue pour le **test chez un ami** (foyer tiers), puis plus tard chez Vincent si elle convient.
+La version Raspberry (parties 3 à 5) reste celle de la maison et ne change pas.
+
+```
+ pinces ──> ESP32 ──HTTPS + clé du boîtier──> Cloudflare Worker ──> base D1 (juridiction UE)
+                                                   │
+ téléphone / PC ──HTTPS──> Cloudflare Access ──────┴─> même site + même appli « Ma conso »
+                 (connexion par code reçu par e-mail, liste d'adresses autorisées)
+```
+
+- **Un déploiement par foyer** : chaque foyer a sa propre base et sa propre liste d'accès
+  (`wrangler.toml` : foyer par défaut, et `--env ami` pour le test chez l'ami).
+- **Boîtier** : firmware 0.2.0 avec `ENVOI_HTTPS true` et `ENVOI_MQTT false` (partie 1). Il envoie
+  le même JSON qu'en MQTT, toutes les 30 s, à `POST /api/mesures` avec sa clé. Le Worker refuse
+  une clé inconnue (401) et un message dont l'`id` ne correspond pas à la clé (403).
+- **Site et appli** : les fichiers de `collecteur/site/` sont servis tels quels ; le Worker répond aux
+  mêmes routes `/api/...` que le collecteur (parties 3 et 4). L'appli s'installe sur l'écran d'accueil
+  (HTTPS, donc l'appli fonctionne aussi hors réseau pour son habillage).
+- **Deux verrous pour la lecture** : Cloudflare Access demande la connexion avant toute page, et le
+  Worker vérifie en plus la signature du jeton Access (`ACCESS_EQUIPE`, `ACCESS_AUD`). Tant que ces deux
+  réglages manquent, l'API répond 503 et ne montre aucune donnée.
+- **Différences avec le Raspberry** : l'énergie est écrite à chaque message (pas de lot de 5 min) ;
+  « en ligne » veut dire « message reçu depuis moins de 3 min » ; routes en plus
+  `GET /api/export?appareil=…` (toutes les données du boîtier, droit d'accès) et `POST /api/effacer`
+  (JSON `{"appareil":"ami1","confirmation":"EFFACER ami1"}`, droit à l'effacement) ; ménage quotidien
+  (détail minute 90 jours, totaux journaliers 400 jours, réglables dans `wrangler.toml`).
+
+### Coûts estimés (prix « à vérifier », relevés le 20/12/2026)
+
+| Poste | Offre | Limite gratuite | Usage estimé pour 1 boîtier 3 voies | Coût |
+| --- | --- | --- | --- | --- |
+| Worker (API) | Workers Free | 100 000 requêtes/jour ; fichiers statiques gratuits et illimités | ~2 900 envois/jour + ~360 requêtes/heure d'appli ouverte | 0 € |
+| Base | D1 Free | 5 M lignes lues/jour, 100 000 lignes écrites/jour, 5 Go | ≤ 7 lignes écrites par envoi, soit ~20 000/jour ; ~40 Mo pour 90 jours de minutes | 0 € |
+| Connexion à l'appli | Cloudflare Zero Trust Free (Access) | 50 utilisateurs | 2 à 4 personnes | 0 € |
+| Adresse | sous-domaine `workers.dev` | — | — | 0 € (nom de domaine à soi : facultatif, non chiffré) |
+| Si un jour les quotas ne suffisent plus | Workers Paid | 10 M requêtes/mois, D1 : 50 M lignes écrites/mois incluses | — | 5 $/mois minimum (à vérifier) |
+
+**Total pour le test : 0 € par mois** (hors matériel du boîtier, déjà suivi dans le tableau des dépenses).
+Les quotas gratuits sont **par compte** : deux boîtiers (ami + maison) font ~40 000 lignes écrites/jour.
+Le décompte exact des lignes écrites par D1 est à vérifier sur le tableau de bord après une journée.
+
+Sources : [tarifs Workers](https://developers.cloudflare.com/workers/platform/pricing/),
+[tarifs D1](https://developers.cloudflare.com/d1/platform/pricing/),
+[offres Zero Trust](https://www.cloudflare.com/plans/sase-zero-trust/),
+[localisation des données D1](https://developers.cloudflare.com/d1/configuration/data-location/),
+[Access pour les Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/),
+[autorités de certification de Cloudflare](https://developers.cloudflare.com/ssl/reference/certificate-authorities/).
+
+### RGPD : ce qui est stocké, et pourquoi c'est minimal
+
+La consommation électrique d'un foyer, minute par minute et par circuit, révèle les heures de présence et
+les habitudes : c'est une **donnée personnelle** (la CNIL l'analyse ainsi pour la courbe de charge des
+compteurs communicants, dont la collecte fine demande le consentement :
+[recommandation CNIL](https://www.cnil.fr/sites/cnil/files/2023-10/recommandation_compteurs_communicants.pdf)).
+Ce qui suit est une démarche de précaution pour un test entre particuliers, **pas un avis de conformité**.
+
+| Donnée | Où | Durée |
+| --- | --- | --- |
+| Par voie et par minute : puissance moyenne et max, courant, tension, énergie | D1 (UE) | 90 jours |
+| Par voie et par jour : énergie heures pleines / creuses | D1 (UE) | 400 jours |
+| Noms des voies (« PAC », « Four »…), dernier message du boîtier (avec version et force du Wi-Fi) | D1 (UE) | jusqu'à effacement |
+| Adresses e-mail autorisées à se connecter, journal des connexions | Cloudflare Access | réglages et durée de conservation Cloudflare (à vérifier) |
+
+- **Rien d'autre** : ni nom, ni adresse postale, ni e-mail dans la base ; le boîtier n'a qu'un identifiant (`ami1`).
+- **Hébergement UE** : la base est créée avec la juridiction `eu` (stockage et exécution de la base dans l'UE).
+  Le Worker, lui, tourne dans le centre Cloudflare le plus proche de la requête. Cloudflare est une société
+  américaine, sous-traitant au sens du RGPD ; son accord de traitement des données (DPA) s'applique aux
+  comptes en libre-service ([DPA Cloudflare](https://www.cloudflare.com/cloudflare-customer-dpa/)) :
+  à relire avant le déploiement.
+- **Sécurité** : HTTPS partout (certificat vérifié par le boîtier), clé propre à chaque boîtier, connexion
+  obligatoire pour lire, comparaison des clés en temps constant, aucune donnée sans configuration d'Access.
+- **Accord du foyer** : faire lire et signer [`cloud/CONSENTEMENT-TEST.md`](cloud/CONSENTEMENT-TEST.md) **avant** la pose.
+- **Fin du test** : `POST /api/effacer` pour le boîtier, puis suppression de la base et du Worker
+  (`npx wrangler d1 delete capteur-courant-ami`, `npx wrangler delete --env ami`).
+
+### Ce que Vincent fait lui-même (rien n'est fait sans son accord)
+
+Claude ne crée aucun compte et ne déploie rien. Les commandes se lancent depuis le dossier `cloud/` sur le PC,
+avec [Node.js](https://nodejs.org/) LTS installé (`npm install` une fois). Le compte Cloudflare reste
+connecté sur le PC (`npx wrangler login` ouvre le navigateur) : **aucun mot de passe ni jeton à transmettre**.
+
+1. **Créer le compte Cloudflare** (gratuit) sur [dash.cloudflare.com](https://dash.cloudflare.com/sign-up),
+   activer la double authentification.
+2. **Activer Zero Trust**, offre Free : choisir un nom d'équipe (il donne `<équipe>.cloudflareaccess.com`).
+   Cloudflare peut demander une carte bancaire même pour l'offre gratuite (à vérifier) : rien n'est facturé à 0 €.
+3. `npx wrangler login`
+4. **Base de l'ami, dans l'UE** : `npx wrangler d1 create capteur-courant-ami --jurisdiction=eu`, puis recopier
+   l'identifiant affiché dans `database_id` de la section `[env.ami]` de `wrangler.toml`.
+5. **Tables** : `npx wrangler d1 migrations apply capteur-courant-ami --remote --env ami`
+6. **Clé du boîtier** : `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`, puis
+   `npx wrangler secret put CLES_BOITIERS --env ami` et coller `ami1:<la clé>` (plusieurs boîtiers : séparer par des virgules).
+7. **Déployer** : `npx wrangler deploy --env ami`. Noter l'adresse `https://capteur-courant-ami.<sous-domaine>.workers.dev`.
+   À ce stade l'API répond 503 : c'est voulu tant qu'Access n'est pas réglé.
+8. **Access** (Zero Trust > Access > Applications) :
+   - application *self-hosted* sur l'adresse du Worker, règle *Allow* avec les e-mails de Vincent et de l'ami
+     (connexion par code à usage unique reçu par e-mail) ; noter son *Application Audience (AUD) Tag* ;
+   - deuxième application *self-hosted* sur la même adresse, chemin `api/mesures`, règle *Bypass* pour tous :
+     le boîtier ne sait pas se connecter à Access, le Worker vérifie sa clé
+     (autre possibilité : un *service token* Access, à mettre dans `CLOUD_ACCESS_ID` / `CLOUD_ACCESS_SECRET` de `secrets.h`).
+   - recopier le nom d'équipe et l'AUD dans `ACCESS_EQUIPE` et `ACCESS_AUD` de `[env.ami.vars]`, puis redéployer (étape 7).
+   Le détail des écrans Access est à vérifier au moment du réglage (l'interface Cloudflare change souvent).
+9. **Boîtier de l'ami** : dans `config.h`, `DEVICE_ID "ami1"`, `ENVOI_MQTT false`, `ENVOI_HTTPS true` ; dans
+   `secrets.h`, le Wi-Fi de l'ami, `CLOUD_URL` = adresse de l'étape 7 suivie de `/api/mesures`, `CLOUD_CLE` = clé de l'étape 6.
+   Téléverser, puis `etat` dans le moniteur série : « Cloud : N envois OK ».
+10. **Téléphone** : ouvrir `https://…workers.dev/app/`, se connecter avec le code reçu par e-mail, « Ajouter à l'écran d'accueil ».
+11. Régler les heures creuses et les prix du contrat de l'ami dans `[env.ami.vars]`, redéployer.
+
+Pour chaque étape, Vincent peut aussi demander à Claude de lancer les commandes sur son PC (session à distance) :
+le compte reste connecté sur le PC, et chaque création est confirmée avant d'être lancée.
+
+### Essayer sur un PC, sans compte Cloudflare
+
+```bash
+cd cloud
+npm install
+cp .dev.vars.example .dev.vars            # clé de test et accès local seulement
+npx wrangler d1 migrations apply capteur-courant --local
+npx wrangler dev                          # http://localhost:8787/ et /app/
+```
+
+Envoyer un faux message :
+`curl -X POST localhost:8787/api/mesures -H "Authorization: Bearer cle-de-test-locale-0123456789abcdef" -H "Content-Type: application/json" -d '{"id":"demo","boot":1,"v":230,"voies":[{"n":1,"nom":"PAC","i":3.5,"p":805,"wh":10}]}'`
+
+Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'énergie, clés, jetons Access).
+
 ## Suite prévue
 
 - Calibrage sur le prototype, puis test en conditions réelles (pose tableau par un électricien).
@@ -302,9 +447,18 @@ Source : [assistance Free, réseau privé VPN sur la Freebox](https://assistance
   serveur VPN WireGuard, créer un utilisateur par téléphone, scanner le QR code, vérifier le nom
   `hd.free.fr` (`nslookup`), supprimer toute redirection de port ou DMZ vers le Raspberry, puis tester en 4G
   (section 5). Aucun serveur extérieur : tout reste sur le Raspberry de la maison.
+- **Version cloud (partie 6)** : déploiement pour le test chez l'ami, étape par étape avec l'accord de Vincent ;
+  vérifier sur le tableau de bord Cloudflare les lignes D1 écrites par jour et la tenue de la connexion HTTPS du boîtier.
 - Passage à 8 voies (ESP32-S3 ou ATM90E32) après le test.
 
 ## Journal des changements
+
+- **Firmware 0.2.0 + service cloud 0.1.0 (20/12/2026)** : version sans Raspberry prête à déployer (partie 6) :
+  envoi HTTPS au choix ou en plus du MQTT (`ENVOI_HTTPS`, clé par boîtier, certificat vérifié, 30 s en HTTPS seul),
+  service Cloudflare Worker + D1 (juridiction UE) avec les mêmes routes que le collecteur, connexion par
+  Cloudflare Access vérifiée aussi par le Worker, export et effacement des données, ménage quotidien,
+  fiche d'accord pour le foyer qui teste. Compilé sans avertissement avec le cœur ESP32 3.3.13 (MQTT seul,
+  HTTPS seul, les deux). Le collecteur Raspberry ne change pas.
 
 - **Collecteur 0.3.0 + appli smartphone 0.1 (20/12/2026)** : appli « Ma conso » sur `/app/` (PWA :
   manifeste, icônes provisoires, service worker actif seulement en HTTPS), redirection `/app` vers `/app/`,
