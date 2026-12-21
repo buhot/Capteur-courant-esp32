@@ -1,5 +1,5 @@
 # Service cloud du capteur de courant (version sans Raspberry).
-# RIEN n'est créé ni déployé tant que les commandes de la partie 5 du README
+# RIEN n'est créé ni déployé tant que les commandes de la partie 6 du README
 # ne sont pas lancées à la main, avec un compte Cloudflare.
 #
 # Un déploiement = un foyer : une base D1 et une liste d'accès par foyer.
@@ -20,7 +20,7 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "capteur-courant"
-database_id = "A_REMPLIR"                 # donné par « wrangler d1 create » (README, partie 5)
+database_id = "A_REMPLIR"                 # donné par « wrangler d1 create » (README, partie 6)
 migrations_dir = "migrations"
 
 [triggers]
@@ -38,13 +38,13 @@ ACCESS_AUD = ""                           # « Application Audience (AUD) Tag »
 
 # --- Foyer de l'ami (test) : base et accès séparés ---------------------------
 [env.ami]
-name = "capteur-courant-ami"
+name = "conso-jb"                         # donne l'adresse conso-jb.<sous-domaine>.workers.dev
 workers_dev = true
 preview_urls = false
 
 [[env.ami.d1_databases]]
 binding = "DB"
-database_name = "capteur-courant-ami"
+database_name = "capteur-courant-JB"
 database_id = "A_REMPLIR"
 migrations_dir = "migrations"
 

@@ -311,7 +311,11 @@ Si le tunnel ne monte pas :
 
 Source : [assistance Free, réseau privé VPN sur la Freebox](https://assistance.free.fr/articles/1639).
 
-## 6. Version sans Raspberry : service Cloudflare (prête, pas encore déployée)
+## 6. Version sans Raspberry : service Cloudflare (en ligne pour le test, boîtier pas encore relié)
+
+**État au 21/12/2026** : base `capteur-courant-JB` et service `conso-jb` créés, connexion par e-mail testée par
+Vincent sur <https://conso-jb.vincent-buhot.workers.dev/app/>. Restent la clé du boîtier, ses réglages et la pose
+(étapes 7 à 11 ci-dessous). Le boîtier de la maison continue d'envoyer au Raspberry.
 
 Prévue pour le **test chez un ami** (foyer tiers), puis plus tard chez Vincent si elle convient.
 La version Raspberry (parties 3 à 5) reste celle de la maison et ne change pas.
@@ -386,42 +390,46 @@ Ce qui suit est une démarche de précaution pour un test entre particuliers, **
   obligatoire pour lire, comparaison des clés en temps constant, aucune donnée sans configuration d'Access.
 - **Accord du foyer** : faire lire et signer [`cloud/CONSENTEMENT-TEST.md`](cloud/CONSENTEMENT-TEST.md) **avant** la pose.
 - **Fin du test** : `POST /api/effacer` pour le boîtier, puis suppression de la base et du Worker
-  (`npx wrangler d1 delete capteur-courant-ami`, `npx wrangler delete --env ami`).
+  (`npx wrangler d1 delete capteur-courant-JB`, `npx wrangler delete --env ami`).
 
-### Ce que Vincent fait lui-même (rien n'est fait sans son accord)
+### Mise en service, étape par étape
 
-Claude ne crée aucun compte et ne déploie rien. Les commandes se lancent depuis le dossier `cloud/` sur le PC,
-avec [Node.js](https://nodejs.org/) LTS installé (`npm install` une fois). Le compte Cloudflare reste
-connecté sur le PC (`npx wrangler login` ouvre le navigateur) : **aucun mot de passe ni jeton à transmettre**.
+Rien n'est créé sans l'accord de Vincent. Il lance les commandes, ou demande à Claude de le faire sur son PC
+(session à distance). Le compte reste connecté sur le PC : **aucun mot de passe ni code à transmettre**.
+Les commandes se lancent depuis le dossier `cloud/`, avec [Node.js](https://nodejs.org/) LTS (`npm install` une fois).
 
-1. **Créer le compte Cloudflare** (gratuit) sur [dash.cloudflare.com](https://dash.cloudflare.com/sign-up),
-   activer la double authentification.
-2. **Activer Zero Trust**, offre Free : choisir un nom d'équipe (il donne `<équipe>.cloudflareaccess.com`).
-   Cloudflare peut demander une carte bancaire même pour l'offre gratuite (à vérifier) : rien n'est facturé à 0 €.
-3. `npx wrangler login`
-4. **Base de l'ami, dans l'UE** : `npx wrangler d1 create capteur-courant-ami --jurisdiction=eu`, puis recopier
-   l'identifiant affiché dans `database_id` de la section `[env.ami]` de `wrangler.toml`.
-5. **Tables** : `npx wrangler d1 migrations apply capteur-courant-ami --remote --env ami`
-6. **Clé du boîtier** : `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`, puis
+Fait le 21/12/2026 :
+
+1. **Compte Cloudflare** gratuit, avec une équipe Zero Trust (`<équipe>.cloudflareaccess.com`), puis `npx wrangler login`.
+2. **Base, dans l'UE** : `npx wrangler d1 create capteur-courant-JB --jurisdiction=eu`. Recopier l'identifiant
+   affiché dans `database_id`, **section `[env.ami]`** de `wrangler.toml`, et pas dans la section du haut,
+   réservée à la maison : sinon les deux foyers partageraient la même base.
+3. **Tables** : `npx wrangler d1 migrations apply capteur-courant-JB --remote --env ami`
+4. **Protection par Access**, à créer avant la mise en ligne. Deux applications sur `conso-jb.<sous-domaine>.workers.dev` :
+   - tout le site : règle d'autorisation (dans l'interface française, *Allow* s'affiche « Auteur ») avec les
+     e-mails de Vincent et de l'ami, session de 24 h, connexion par code reçu par e-mail ; noter son *AUD Tag* ;
+   - le chemin `api/mesures` seulement : règle « Contourner » (*Bypass*) pour tous. Le boîtier ne sait pas saisir
+     un code ; le Worker vérifie sa clé et cette adresse ne permet pas de lire les mesures.
+5. **Relier le Worker à Access** : nom d'équipe dans `ACCESS_EQUIPE` et AUD de l'application « tout le site » dans
+   `ACCESS_AUD`, section `[env.ami.vars]`. Puis **déployer** : `npx wrangler deploy --env ami`.
+   Changer l'adresse (`name`) oblige à refaire les étapes 4 et 5, car l'AUD change.
+6. **Vérifier sans être connecté** : `/app/` et `/api/live` renvoient vers la page de connexion ; un envoi vers
+   `/api/mesures` sans clé est refusé (401).
+
+Reste à faire :
+
+7. **Clé du boîtier** : `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`, puis
    `npx wrangler secret put CLES_BOITIERS --env ami` et coller `ami1:<la clé>` (plusieurs boîtiers : séparer par des virgules).
-7. **Déployer** : `npx wrangler deploy --env ami`. Noter l'adresse `https://capteur-courant-ami.<sous-domaine>.workers.dev`.
-   À ce stade l'API répond 503 : c'est voulu tant qu'Access n'est pas réglé.
-8. **Access** (Zero Trust > Access > Applications) :
-   - application *self-hosted* sur l'adresse du Worker, règle *Allow* avec les e-mails de Vincent et de l'ami
-     (connexion par code à usage unique reçu par e-mail) ; noter son *Application Audience (AUD) Tag* ;
-   - deuxième application *self-hosted* sur la même adresse, chemin `api/mesures`, règle *Bypass* pour tous :
-     le boîtier ne sait pas se connecter à Access, le Worker vérifie sa clé
-     (autre possibilité : un *service token* Access, à mettre dans `CLOUD_ACCESS_ID` / `CLOUD_ACCESS_SECRET` de `secrets.h`).
-   - recopier le nom d'équipe et l'AUD dans `ACCESS_EQUIPE` et `ACCESS_AUD` de `[env.ami.vars]`, puis redéployer (étape 7).
-   Le détail des écrans Access est à vérifier au moment du réglage (l'interface Cloudflare change souvent).
-9. **Boîtier de l'ami** : dans `config.h`, `DEVICE_ID "ami1"`, `ENVOI_MQTT false`, `ENVOI_HTTPS true` ; dans
-   `secrets.h`, le Wi-Fi de l'ami, `CLOUD_URL` = adresse de l'étape 7 suivie de `/api/mesures`, `CLOUD_CLE` = clé de l'étape 6.
-   Téléverser, puis `etat` dans le moniteur série : « Cloud : N envois OK ».
-10. **Téléphone** : ouvrir `https://…workers.dev/app/`, se connecter avec le code reçu par e-mail, « Ajouter à l'écran d'accueil ».
-11. Régler les heures creuses et les prix du contrat de l'ami dans `[env.ami.vars]`, redéployer.
+8. **Boîtier** : dans `config.h`, `DEVICE_ID "ami1"`, `ENVOI_MQTT false`, `ENVOI_HTTPS true` ; dans `secrets.h`,
+   le Wi-Fi du lieu, `CLOUD_URL` = `https://conso-jb.<sous-domaine>.workers.dev/api/mesures`, `CLOUD_CLE` = la clé.
+   Téléverser, puis `etat` dans le moniteur série : « Cloud : N envois OK ». Conseillé : un essai chez Vincent
+   d'abord, puis effacer ces mesures (`POST /api/effacer`) avant la pose.
+9. **Contrat de l'ami** : heures creuses et prix dans `[env.ami.vars]`, puis redéployer.
+10. **Accord signé** par l'ami avant la pose (`CONSENTEMENT-TEST.md`).
+11. **Téléphone** : ouvrir l'adresse suivie de `/app/`, se connecter, « Ajouter à l'écran d'accueil ».
 
-Pour chaque étape, Vincent peut aussi demander à Claude de lancer les commandes sur son PC (session à distance) :
-le compte reste connecté sur le PC, et chaque création est confirmée avant d'être lancée.
+Les vrais identifiants (base, équipe, AUD) sont seulement dans le `wrangler.toml` du PC de Vincent. Celui du dépôt
+garde `A_REMPLIR` : ne pas écraser le fichier du PC en téléchargeant une nouvelle version.
 
 ### Essayer sur un PC, sans compte Cloudflare
 
@@ -447,11 +455,14 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
   serveur VPN WireGuard, créer un utilisateur par téléphone, scanner le QR code, vérifier le nom
   `hd.free.fr` (`nslookup`), supprimer toute redirection de port ou DMZ vers le Raspberry, puis tester en 4G
   (section 5). Aucun serveur extérieur : tout reste sur le Raspberry de la maison.
-- **Version cloud (partie 6)** : déploiement pour le test chez l'ami, étape par étape avec l'accord de Vincent ;
+- **Version cloud (partie 6)** : clé et réglages du boîtier, essai chez Vincent, puis pose chez l'ami ;
   vérifier sur le tableau de bord Cloudflare les lignes D1 écrites par jour et la tenue de la connexion HTTPS du boîtier.
 - Passage à 8 voies (ESP32-S3 ou ATM90E32) après le test.
 
 ## Journal des changements
+
+- **Service cloud en ligne (21/12/2026)** : service du test renommé `conso-jb` (avant : `capteur-courant-ami`), base
+  `capteur-courant-JB` ; partie 6 réécrite d'après la mise en service réelle. Le code ne change pas.
 
 - **Firmware 0.2.0 + service cloud 0.1.0 (20/12/2026)** : version sans Raspberry prête à déployer (partie 6) :
   envoi HTTPS au choix ou en plus du MQTT (`ENVOI_HTTPS`, clé par boîtier, certificat vérifié, 30 s en HTTPS seul),
