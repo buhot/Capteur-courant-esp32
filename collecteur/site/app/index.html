@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ma conso</title>
+<meta name="theme-color" content="#257de0">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icones/icone.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icones/icone-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ma conso">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="barre">
+  <img class="logo" src="icones/icone.svg" alt="" width="32" height="32">
+  <div class="titres">
+    <h1>Ma conso</h1>
+    <p id="statut" class="statut" aria-live="polite">Connexion…</p>
+  </div>
+  <select id="appareil" aria-label="Boîtier" hidden></select>
+</header>
+
+<main>
+  <p id="erreur" class="erreur" hidden></p>
+
+  <section class="carte principale" aria-labelledby="t-maintenant">
+    <h2 id="t-maintenant">Maintenant</h2>
+    <div class="grand"><span id="total">–</span><small>W</small></div>
+    <p class="detail" id="tension"></p>
+  </section>
+
+  <section class="carte" aria-labelledby="t-voies">
+    <h2 id="t-voies">Par équipement</h2>
+    <ul class="voies" id="voies"></ul>
+  </section>
+
+  <section class="carte" aria-labelledby="t-jour">
+    <h2 id="t-jour">Aujourd'hui</h2>
+    <div class="chiffres" id="chiffres-jour"></div>
+    <div class="graph" id="graph-jour" role="img" aria-label="Énergie heure par heure aujourd'hui"></div>
+    <p class="detail">kWh par heure, heures creuses en gris clair.</p>
+  </section>
+
+  <p class="pied"><a href="../">Site complet (historique, réglages)</a></p>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

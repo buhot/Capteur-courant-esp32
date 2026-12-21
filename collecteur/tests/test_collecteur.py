@@ -169,6 +169,14 @@ class TestSiteEtApi(unittest.TestCase):
             page = urllib.request.urlopen(base + "/").read().decode()
             self.assertIn("<title>Consommation", page)
             self.assertIn("text/javascript", urllib.request.urlopen(base + "/app.js").headers["Content-Type"])
+            # appli smartphone : page, manifeste, redirection /app -> /app/
+            r = urllib.request.urlopen(base + "/app")
+            self.assertTrue(r.url.endswith("/app/"))
+            self.assertIn('rel="manifest"', r.read().decode())
+            r = urllib.request.urlopen(base + "/app/manifest.webmanifest")
+            self.assertIn("manifest+json", r.headers["Content-Type"])
+            self.assertEqual(json.loads(r.read())["start_url"], "./")
+            self.assertIn("image/png", urllib.request.urlopen(base + "/app/icones/icone-192.png").headers["Content-Type"])
             with self.assertRaises(urllib.error.HTTPError) as e:
                 urllib.request.urlopen(base + "/%2e%2e/collecteur.py")
             self.assertEqual(e.exception.code, 404)

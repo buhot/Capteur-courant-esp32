@@ -12,6 +12,8 @@ en JSON et sert un **site d'analyse** consultable depuis le réseau de la maison
                          │                     ├─ Mosquitto (broker)
                          └─ OLED 64x48          ├─ collecteur.py ──> SQLite
                                                 └─ site + API JSON :8080 ──> navigateur / Home Assistant
+                                                                          └─ appli smartphone /app/
+                                                                             (dehors : par le VPN de la Freebox)
 ```
 
 > **Sécurité.** Ce dépôt ne concerne que la basse tension. Aucune intervention
@@ -29,6 +31,7 @@ en JSON et sert un **site d'analyse** consultable depuis le réseau de la maison
 | `firmware/capteur_courant_esp32/secrets.example.h` | Modèle des identifiants Wi-Fi / MQTT (copier en `secrets.h`) |
 | `collecteur/collecteur.py` | Service Raspberry : MQTT → mémoire → SQLite + API JSON + site |
 | `collecteur/site/` | Site d'analyse (HTML, CSS, JavaScript sans dépendance), servi sur le port 8080 |
+| `collecteur/site/app/` | Appli smartphone « Ma conso » (PWA à ajouter à l'écran d'accueil), icônes dans `app/icones/` |
 | `collecteur/config.example.toml` | Configuration du service |
 | `collecteur/deploiement/` | Script d'installation, service systemd, configuration Mosquitto |
 | `collecteur/outils/simulateur.py` | Faux boîtier, pour tester le Raspberry sans le prototype |
@@ -174,7 +177,8 @@ ce qui reste juste si un message se perd ; un redémarrage de l'ESP32 est détec
 | `GET /api/tarif` | Plages d'heures creuses et prix du kWh de la configuration |
 | `GET /api/sante` | Version, messages reçus, dernière écriture |
 
-Ne pas ouvrir le port 8080 sur la box internet : le site et l'API n'ont pas de mot de passe.
+Ne pas ouvrir le port 8080 sur la box internet (ni mettre le Raspberry en DMZ) : le site et l'API
+n'ont pas de mot de passe. Pour y accéder de l'extérieur, passer par le VPN de la Freebox (section 5).
 
 ## 4. Site d'analyse
 
@@ -215,14 +219,97 @@ bibliothèque à installer en mode `--sans-mqtt`).
 cd collecteur && python3 -m unittest discover -s tests
 ```
 
+## 5. Appli smartphone et accès depuis l'extérieur
+
+### L'appli « Ma conso »
+
+Adresse : `http://<adresse du Raspberry>:8080/app/` (chez nous `http://192.168.1.13:8080/app/`).
+C'est une page faite pour le téléphone, servie par le collecteur comme le site : rien à installer
+sur le Raspberry, rien à publier dans un magasin d'applications.
+
+| Bloc | Contenu |
+| --- | --- |
+| **Maintenant** | Puissance totale de la maison (somme des pinces), tension ; mise à jour toutes les 10 s |
+| **Par équipement** | Puissance de chaque pince, part du total, courant, énergie consommée aujourd'hui |
+| **Aujourd'hui** | kWh du jour, part en heures creuses, heures pleines (ou coût si les prix sont renseignés), barres heure par heure |
+
+Le lien en bas ouvre le site complet (historique, renommage des pinces). Le boîtier choisi est
+le même que dans le site. L'appli se met en pause quand elle n'est pas à l'écran.
+Si le collecteur ne répond pas, un bandeau rappelle d'activer le VPN.
+
+**L'ajouter à l'écran d'accueil**, une fois la page ouverte :
+
+- **iPhone (Safari)** : bouton Partager, puis « Sur l'écran d'accueil ». L'appli s'ouvre en plein écran.
+- **Android (Chrome)** : menu ⋮, puis « Ajouter à l'écran d'accueil ».
+
+En HTTP (cas du VPN), le téléphone crée un raccourci : l'appli marche mais Chrome peut garder
+sa barre d'adresse, et le mode hors ligne (service worker `sw.js`) reste inactif, car les navigateurs
+ne l'autorisent qu'en HTTPS. Les mesures ne sont jamais mises en cache : elles viennent toujours du collecteur.
+
+**Logo.** L'icône actuelle (éclair blanc sur bleu) est **provisoire**. Pour mettre le logo définitif,
+remplacer dans `collecteur/site/app/icones/` : `icone.svg`, `icone-180.png` (iPhone), `icone-192.png`,
+`icone-512.png` et `icone-maskable-512.png` (logo réduit à 80 % au centre, fond plein, pour Android),
+puis changer `CACHE` dans `sw.js` (`ma-conso-v2`…) pour que les téléphones rechargent les icônes.
+
+### Accès depuis l'extérieur : VPN WireGuard de la Freebox (choix du 20/12/2026)
+
+Le téléphone se connecte d'abord à la Freebox par un tunnel chiffré, puis ouvre l'appli
+exactement comme à la maison. **Aucun port n'est ouvert vers le Raspberry** : de l'extérieur,
+seule la Freebox répond, et seulement aux téléphones qui ont la clé. Gratuit, rien à installer
+sur le Raspberry.
+
+Pourquoi pas une redirection de port vers le Raspberry : l'API n'a pas de mot de passe, n'importe
+qui sur Internet pourrait lire la consommation (et donc savoir quand la maison est vide) et renommer
+les pinces, et le Raspberry serait exposé aux robots qui scannent Internet en permanence.
+**Supprimer toute redirection de port ou DMZ vers 192.168.1.13** qui ne sert pas à autre chose.
+
+Mise en place (une fois). Les intitulés peuvent varier selon la version de Freebox OS :
+
+1. Sur un PC de la maison, ouvrir Freebox OS (`http://mafreebox.freebox.fr`), puis
+   Paramètres de la Freebox, mode avancé, **Serveur VPN**.
+2. Onglet **WireGuard** : activer le serveur et enregistrer.
+3. Onglet **Utilisateurs** : ajouter un utilisateur (par exemple `telephone-vincent`), type WireGuard.
+4. Dans la liste, sur cet utilisateur : **afficher le QR code** de configuration (ou télécharger le fichier `.conf`).
+5. Sur le téléphone, installer l'appli officielle **WireGuard** (App Store / Play Store),
+   « + », « Scanner un code QR », puis activer le tunnel.
+6. Test en 4G, Wi-Fi coupé : ouvrir `http://192.168.1.13:8080/app/`, puis l'ajouter à l'écran d'accueil.
+
+Un utilisateur par téléphone : si un téléphone est perdu, supprimer son utilisateur dans Freebox OS
+suffit à lui couper l'accès. Le QR code est une clé : ne pas l'envoyer par mail ni le photographier.
+
+Si le tunnel ne monte pas :
+
+- adresse du serveur : la Freebox a une **IPv4 fixe full-stack** et un **nom personnalisé Free**
+  (`<nom>.hd.free.fr`, espace abonné Free, « Entrée DNS personnalisée », vérifié le 20/12/2026).
+  Pas besoin de DynDNS. Dans l'appli WireGuard du téléphone, le champ « Point de terminaison »
+  (Endpoint) peut garder l'IP ou prendre ce nom, avec le même port (`<nom>.hd.free.fr:<port>`).
+  Vérifier d'abord, depuis un PC, que `nslookup <nom>.hd.free.fr` renvoie bien l'IP publique de la Freebox.
+  Ce nom désigne la **Freebox**, pas le Raspberry : `http://<nom>.hd.free.fr:8080/` ne doit **pas**
+  répondre depuis l'extérieur (sinon une redirection de port expose l'API). L'appli s'ouvre toujours,
+  VPN activé, à l'adresse locale `http://192.168.1.13:8080/app/` ;
+- le tunnel monte mais l'appli ne répond pas : un pare-feu sur le Raspberry (ufw, iptables) limité à
+  `192.168.1.0/24` bloque les téléphones du VPN, qui ont une adresse d'un autre réseau ; autoriser
+  aussi ce réseau (visible dans Freebox OS, onglet WireGuard) sur le port 8080.
+
+Source : [assistance Free, réseau privé VPN sur la Freebox](https://assistance.free.fr/articles/1639).
+
 ## Suite prévue
 
 - Calibrage sur le prototype, puis test en conditions réelles (pose tableau par un électricien).
 - Site d'analyse : conseils d'optimisation (heures creuses, talon de veille), comparaison avec la facture,
-  puis application smartphone (le site s'affiche déjà sur téléphone).
+  puis dans l'appli smartphone. Logo définitif de l'appli (fourni par Vincent).
+- **Reste à faire sur la Freebox** (en attente du mot de passe administrateur de la Freebox, 20/12/2026) : activer le
+  serveur VPN WireGuard, créer un utilisateur par téléphone, scanner le QR code, vérifier le nom
+  `hd.free.fr` (`nslookup`), supprimer toute redirection de port ou DMZ vers le Raspberry, puis tester en 4G
+  (section 5). Aucun serveur extérieur : tout reste sur le Raspberry de la maison.
 - Passage à 8 voies (ESP32-S3 ou ATM90E32) après le test.
 
 ## Journal des changements
+
+- **Collecteur 0.3.0 + appli smartphone 0.1 (20/12/2026)** : appli « Ma conso » sur `/app/` (PWA :
+  manifeste, icônes provisoires, service worker actif seulement en HTTPS), redirection `/app` vers `/app/`,
+  types MIME `.webmanifest` et `.js`. Accès extérieur documenté par le VPN WireGuard de la Freebox,
+  sans port ouvert vers le Raspberry. L'API et le firmware ne changent pas.
 
 - **Collecteur 0.2.0 + site 0.1 (20/12/2026)** : site d'analyse servi sur le port 8080 (en direct, journée,
   historique, réglages) ; nouvelles routes `/api/heures`, `/api/voies` (lecture et renommage des pinces),
