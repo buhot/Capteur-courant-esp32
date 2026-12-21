@@ -264,10 +264,19 @@ En HTTP (cas du VPN), le téléphone crée un raccourci : l'appli marche mais Ch
 sa barre d'adresse, et le mode hors ligne (service worker `sw.js`) reste inactif, car les navigateurs
 ne l'autorisent qu'en HTTPS. Les mesures ne sont jamais mises en cache : elles viennent toujours du collecteur.
 
-**Logo.** L'icône actuelle (éclair blanc sur bleu) est **provisoire**. Pour mettre le logo définitif,
-remplacer dans `collecteur/site/app/icones/` : `icone.svg`, `icone-180.png` (iPhone), `icone-192.png`,
-`icone-512.png` et `icone-maskable-512.png` (logo réduit à 80 % au centre, fond plein, pour Android),
-puis changer `CACHE` dans `sw.js` (`ma-conso-v2`…) pour que les téléphones rechargent les icônes.
+**Logo.** L'icône est le logo « Rubriques Domotique » fourni par Vincent (21/12/2026), dans
+`collecteur/site/app/icones/` :
+
+| Fichier | Usage |
+| --- | --- |
+| `icone-192.png`, `icone-512.png` | Logo entier, coins transparents (Android) ; `icone-192.png` sert aussi de logo en haut du site et de l'appli |
+| `icone-180.png` | iPhone : même logo sans transparence, car iOS arrondit lui-même les coins |
+| `icone-maskable-512.png` | Android qui découpe l'icône en rond : sans le cadre doré, fond prolongé jusqu'aux bords, logo dans la zone sûre (cercle de 80 %) |
+| `icone.svg` | Onglet du navigateur (site et appli) : le logo en PNG 256 px intégré (pas un tracé vectoriel) |
+
+Pour changer de logo, remplacer ces cinq fichiers sous les mêmes noms, puis changer `CACHE` dans `sw.js`
+(`ma-conso-v2`, `v3`…) pour renouveler le cache hors ligne. Un téléphone où l'appli est déjà sur l'écran
+d'accueil peut garder l'ancienne icône : la supprimer puis l'ajouter de nouveau.
 
 ### Accès depuis l'extérieur : VPN WireGuard de la Freebox (choix du 20/12/2026)
 
@@ -405,11 +414,14 @@ Fait le 21/12/2026 :
    affiché dans `database_id`, **section `[env.ami]`** de `wrangler.toml`, et pas dans la section du haut,
    réservée à la maison : sinon les deux foyers partageraient la même base.
 3. **Tables** : `npx wrangler d1 migrations apply capteur-courant-JB --remote --env ami`
-4. **Protection par Access**, à créer avant la mise en ligne. Deux applications sur `conso-jb.<sous-domaine>.workers.dev` :
+4. **Protection par Access**, à créer avant la mise en ligne. Trois applications sur `conso-jb.<sous-domaine>.workers.dev` :
    - tout le site : règle d'autorisation (dans l'interface française, *Allow* s'affiche « Auteur ») avec les
      e-mails de Vincent et de l'ami, session de 24 h, connexion par code reçu par e-mail ; noter son *AUD Tag* ;
    - le chemin `api/mesures` seulement : règle « Contourner » (*Bypass*) pour tous. Le boîtier ne sait pas saisir
-     un code ; le Worker vérifie sa clé et cette adresse ne permet pas de lire les mesures.
+     un code ; le Worker vérifie sa clé et cette adresse ne permet pas de lire les mesures ;
+   - le chemin `app/icones` seulement (**à créer**) : même règle « Contourner ». D'après d'autres projets protégés
+     par Access, l'iPhone demande l'icône de l'écran d'accueil sans la session : sans cette règle il reçoit la page
+     de connexion au lieu du logo. Seules les images du logo deviennent publiques.
 5. **Relier le Worker à Access** : nom d'équipe dans `ACCESS_EQUIPE` et AUD de l'application « tout le site » dans
    `ACCESS_AUD`, section `[env.ami.vars]`. Puis **déployer** : `npx wrangler deploy --env ami`.
    Changer l'adresse (`name`) oblige à refaire les étapes 4 et 5, car l'AUD change.
@@ -450,7 +462,7 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
 
 - Calibrage sur le prototype, puis test en conditions réelles (pose tableau par un électricien).
 - Site d'analyse : conseils d'optimisation (heures creuses, talon de veille), comparaison avec la facture,
-  puis dans l'appli smartphone. Logo définitif de l'appli (fourni par Vincent).
+  puis dans l'appli smartphone.
 - **Reste à faire sur la Freebox** (en attente du mot de passe administrateur de la Freebox, 20/12/2026) : activer le
   serveur VPN WireGuard, créer un utilisateur par téléphone, scanner le QR code, vérifier le nom
   `hd.free.fr` (`nslookup`), supprimer toute redirection de port ou DMZ vers le Raspberry, puis tester en 4G
@@ -460,6 +472,10 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
 - Passage à 8 voies (ESP32-S3 ou ATM90E32) après le test.
 
 ## Journal des changements
+
+- **Logo de l'appli (21/12/2026)** : logo « Rubriques Domotique » à la place de l'éclair provisoire, dans toutes
+  les tailles d'icône et en haut des pages du site et de l'appli ; manifeste demandé avec la session, pour être
+  lisible derrière la connexion Cloudflare Access ; icône iPhone aussi sur la page du site ; cache de l'appli `ma-conso-v2`. Le collecteur, le service cloud et le firmware ne changent pas.
 
 - **Service cloud en ligne (21/12/2026)** : service du test renommé `conso-jb` (avant : `capteur-courant-ami`), base
   `capteur-courant-JB` ; partie 6 réécrite d'après la mise en service réelle. Le code ne change pas.

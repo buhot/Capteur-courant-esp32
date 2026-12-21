@@ -29,7 +29,7 @@ body {
   padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
   background: var(--surface); border-bottom: 1px solid var(--trait);
 }
-.logo { border-radius: 8px; flex: none; }
+.logo { flex: none; }
 .titres { flex: 1; min-width: 0; }
 h1 { font-size: 18px; margin: 0; }
 .statut { margin: 0; font-size: 13px; color: var(--texte-2); }
