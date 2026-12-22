@@ -419,9 +419,9 @@ Fait le 21/12/2026 :
      e-mails de Vincent et de l'ami, session de 24 h, connexion par code reçu par e-mail ; noter son *AUD Tag* ;
    - le chemin `api/mesures` seulement : règle « Contourner » (*Bypass*) pour tous. Le boîtier ne sait pas saisir
      un code ; le Worker vérifie sa clé et cette adresse ne permet pas de lire les mesures ;
-   - le chemin `app/icones` seulement (**à créer**) : même règle « Contourner ». D'après d'autres projets protégés
-     par Access, l'iPhone demande l'icône de l'écran d'accueil sans la session : sans cette règle il reçoit la page
-     de connexion au lieu du logo. Seules les images du logo deviennent publiques.
+   - le chemin `app/icones` seulement (fait le 21/12/2026) : même règle « Contourner ». L'iPhone semble demander
+     l'icône de l'écran d'accueil sans la session (supposition non testée) ; sans cette règle il recevrait la page
+     de connexion au lieu du logo. Seules les images du logo sont publiques.
 5. **Relier le Worker à Access** : nom d'équipe dans `ACCESS_EQUIPE` et AUD de l'application « tout le site » dans
    `ACCESS_AUD`, section `[env.ami.vars]`. Puis **déployer** : `npx wrangler deploy --env ami`.
    Changer l'adresse (`name`) oblige à refaire les étapes 4 et 5, car l'AUD change.
@@ -476,6 +476,7 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
 - **Logo de l'appli (21/12/2026)** : logo « Rubriques Domotique » à la place de l'éclair provisoire, dans toutes
   les tailles d'icône et en haut des pages du site et de l'appli ; manifeste demandé avec la session, pour être
   lisible derrière la connexion Cloudflare Access ; icône iPhone aussi sur la page du site ; cache de l'appli `ma-conso-v2`. Le collecteur, le service cloud et le firmware ne changent pas.
+  En service depuis le 22/12/2026 sur le Raspberry (collecteur 0.3.0) et sur `conso-jb`.
 
 - **Service cloud en ligne (21/12/2026)** : service du test renommé `conso-jb` (avant : `capteur-courant-ami`), base
   `capteur-courant-JB` ; partie 6 réécrite d'après la mise en service réelle. Le code ne change pas.
