@@ -15,6 +15,7 @@ id capteur >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbi
 install -d -o capteur -g capteur /var/lib/capteur-courant
 install -d /opt/capteur-courant /etc/capteur-courant
 install -m 644 "$ICI/collecteur.py" /opt/capteur-courant/collecteur.py
+install -m 644 "$ICI/detecteur.py" /opt/capteur-courant/detecteur.py
 # site d'analyse (servi par le collecteur sur le port 8080) : remplacé à chaque installation
 rm -rf /opt/capteur-courant/site
 cp -r "$ICI/site" /opt/capteur-courant/site

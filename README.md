@@ -38,6 +38,9 @@ que les étapes de la partie 6 ne sont pas faites à la main.
 | `collecteur/collecteur.py` | Service Raspberry : MQTT → mémoire → SQLite + API JSON + site |
 | `collecteur/site/` | Site d'analyse (HTML, CSS, JavaScript sans dépendance), servi sur le port 8080 |
 | `collecteur/site/app/` | Appli smartphone « Ma conso » (PWA à ajouter à l'écran d'accueil), icônes dans `app/icones/` |
+| `collecteur/detecteur.py` | Détecteur d'équipement : reconnaît les appareils à leur saut de courant (partie 7) |
+| `firmware/detecteur_d1mini/` | Programme du D1 mini : une pince sur l'arrivée générale, une mesure par seconde |
+| `firmware/amperemetre_d1mini/` | Exemple : ampèremètre à aiguille qui lit le courant total |
 | `collecteur/config.example.toml` | Configuration du service |
 | `collecteur/deploiement/` | Script d'installation, service systemd, configuration Mosquitto |
 | `collecteur/outils/simulateur.py` | Faux boîtier, pour tester le Raspberry sans le prototype |
@@ -508,3 +511,65 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
 
 - **0.1.0 (19/12/2026)** : premier firmware (3 voies, OLED, MQTT, calibrage série, Home Assistant)
   et premier collecteur Raspberry (MQTT, SQLite par lots, HP/HC, API JSON, installation systemd).
+
+## 7. Détecteur d'équipement (D1 mini + 1 pince)
+
+Une pince sur l'arrivée générale envoie le courant total chaque seconde. Le collecteur repère les
+marches de courant, les compare aux signatures enregistrées et affiche chaque appareil « en marche »,
+« arrêté » ou « incertain » sur `http://<raspberry>:8080/app/appareils.html` (lien dans « Ma conso »).
+Pas de transfo : on compare des ampères, pas des watts.
+
+**État : testé seulement sur des mesures simulées.** Les seuils (0,4 A, 10 %) sont à régler sur de vraies mesures.
+
+```
+ pince ──> D1 mini ──MQTT capteur/maison/rapide──> collecteur ──> état des appareils, événements
+             └─ écran                                  ├─ base : courant total à la minute
+                                                       └─ /api/courant ──> D1 mini de l'ampèremètre
+```
+
+### Sauvegarder l'ancien programme du D1 mini, puis installer le nouveau
+
+Boîtier **sorti du tableau et débranché de son alimentation**, relié au PC par USB seulement.
+Si la pince ou le boîtier ne se retirent pas sans ouvrir le tableau, c'est le travail d'un électricien.
+
+1. Copie complète de la carte (4 Mo), à garder précieusement car elle contient le mot de passe du Wi-Fi :
+   `pip install esptool` puis `python -m esptool --port COM3 read_flash 0 0x400000 ancien-d1mini.bin` (adapter le port).
+   Retour en arrière : `python -m esptool --port COM3 write_flash 0 ancien-d1mini.bin`.
+2. IDE Arduino : carte « LOLIN(WEMOS) D1 R2 & mini », bibliothèques PubSubClient et LiquidCrystal_I2C (ou U8g2).
+3. Copier `secrets.example.h` en `secrets.h`, le remplir ; choisir l'écran dans `config.h` ; téléverser.
+4. Moniteur série à 115200 bauds : `etat`, `bruit` (pince hors du câble), `cal 8.70` (courant réel connu).
+
+Avec `OTA_MDP` rempli, les mises à jour suivantes se font par Wi-Fi, sans ressortir le boîtier.
+
+### Message envoyé chaque seconde
+
+`{"fw":"0.1.0","boot":123,"seq":42,"i":8.702,"max":8.810,"ecr":0}` : `i` courant médian de la seconde,
+`max` plus forte fenêtre de 200 ms (pic de démarrage), `ecr` = 1 si la pince ou l'entrée sature.
+
+### Courant total pour l'ampèremètre et les autres montages
+
+| Route | Contenu |
+| --- | --- |
+| `GET /api/courant` | `{"ok": true, "i": 12.34, "w": 2838, "age": 1, "capteur": "maison"}`. `ok` faux si la dernière mesure a plus de 10 s ; `w` estimé à 230 V |
+| `GET /api/courant/minutes?depuis=<unix>&jusqua=<unix>` | Moyenne et maximum par minute (24 h par défaut) |
+| `GET /api/courbe?capteur=maison&duree=300` | Mesures à la seconde, 1 h au plus, en mémoire seulement |
+| `GET /api/equipements` | Appareils, états, 50 derniers événements, étalonnage en cours |
+| `POST /api/equipements`, `/api/etalonnage`, `/api/evenements` | Réglages, étalonnage et corrections, utilisés par la page |
+
+Table SQLite `courant_minute` (`capteur`, `ts`, `i_moy`, `i_max`, `n`), écrite toutes les 5 minutes.
+
+### Limites
+
+- Deux appareils de même courant et de même pic restent « incertains » ; on corrige dans l'historique.
+- Deux démarrages à moins de 3 secondes d'intervalle comptent pour une seule marche.
+- Sans tension mesurée, les courants d'un moteur et d'une résistance ne s'additionnent pas exactement.
+- Après une coupure de plus de 15 s, les appareils deviennent « incertains » jusqu'au prochain indice.
+
+### Essayer et tester
+
+```bash
+cd collecteur
+python3 outils/demo_appareils.py              # maison simulée, sans matériel
+python3 -m unittest discover -s tests
+g++ -O2 -Wall -o /tmp/test_mesure ../firmware/tests/test_mesure.cpp && /tmp/test_mesure
+```

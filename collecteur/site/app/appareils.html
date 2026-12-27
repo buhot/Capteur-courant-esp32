@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mes appareils</title>
+<meta name="theme-color" content="#257de0">
+<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="icones/icone.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icones/icone-180.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="barre">
+  <a class="retour" href="./" aria-label="Retour à Ma conso">‹</a>
+  <div class="titres">
+    <h1>Mes appareils</h1>
+    <p id="statut" class="statut" aria-live="polite">Connexion…</p>
+  </div>
+  <select id="capteur" aria-label="Capteur" hidden></select>
+</header>
+
+<main>
+  <p id="erreur" class="erreur" role="alert" hidden></p>
+  <p id="ecretage" class="erreur" hidden>Le courant a atteint le maximum de la pince dans les dernières 24 h.
+    Les mesures au-dessus sont fausses : il faudra une pince de plus gros calibre ou un seul circuit.</p>
+
+  <section class="carte" aria-labelledby="t-courant">
+    <h2 id="t-courant">Courant de la maison</h2>
+    <div class="grand"><span id="courant">–</span><small>A</small></div>
+    <div class="graph" id="courbe" role="img" aria-label="Courant des 5 dernières minutes"></div>
+    <p class="detail">5 dernières minutes, une mesure par seconde.</p>
+  </section>
+
+  <section class="carte" id="etalonnage" aria-labelledby="t-etalonnage" hidden>
+    <h2 id="t-etalonnage">Étalonnage</h2>
+    <div id="guide" aria-live="polite"></div>
+  </section>
+
+  <section class="carte" aria-labelledby="t-appareils">
+    <h2 id="t-appareils">État</h2>
+    <ul class="voies" id="appareils"></ul>
+    <form id="nouveau" class="saisie">
+      <input id="nom" maxlength="32" required placeholder="Nom du nouvel appareil" aria-label="Nom du nouvel appareil" autocomplete="off">
+      <button type="submit">Étalonner</button>
+    </form>
+  </section>
+
+  <section class="carte" aria-labelledby="t-historique">
+    <h2 id="t-historique">Démarrages et arrêts</h2>
+    <ul class="voies" id="evenements"></ul>
+  </section>
+</main>
+
+<script src="appareils.js"></script>
+</body>
+</html>

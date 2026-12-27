@@ -1,0 +1,198 @@
+"""Tests du détecteur d'équipement, sur des mesures simulées."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+RACINE = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(RACINE), str(RACINE / "outils")]
+import collecteur as C  # noqa: E402
+from detecteur import Detecteur  # noqa: E402
+from maison_simulee import Maison  # noqa: E402
+
+
+class Banc:
+    """Une maison simulée reliée à un détecteur, avec une horloge manuelle."""
+
+    def __init__(self, base=":memory:", **maison):
+        self.t = 1_800_000_000.0
+        self.d = Detecteur(base, lambda: self.t)
+        self.m = Maison(**maison)
+        self.seq = 0
+        self.boot = 1
+
+    def tourner(self, secondes):
+        for _ in range(secondes):
+            self.t += 1
+            self.seq += 1
+            i, pic = self.m.seconde()
+            self.d.traiter("maison", json.dumps(
+                {"boot": self.boot, "seq": self.seq, "i": round(i, 3), "max": round(pic, 3)}).encode())
+
+    def usage(self, nom, duree=30):
+        self.m.allumer(nom)
+        self.tourner(duree)
+        self.m.eteindre(nom)
+        self.tourner(10)
+
+    def etalonner(self, nom):
+        self.d.agir_etalonnage({"action": "demarrer", "capteur": "maison", "nom": nom})
+        for _ in range(3):
+            self.usage(nom)
+        return self.d.agir_etalonnage({"action": "enregistrer"})
+
+    def etats(self):
+        return {e["nom"]: e["etat"] for e in self.d.resume()["equipements"]}
+
+    def id(self, nom):
+        return next(i for i, e in self.d.equipements.items() if e["nom"] == nom)
+
+    def derniers(self, n=1):
+        return self.d.resume()["evenements"][:n]
+
+
+class TestDetection(unittest.TestCase):
+    def setUp(self):
+        self.b = Banc()
+        self.b.tourner(10)
+
+    def test_etalonnage_puis_reconnaissance(self):
+        for nom in ("Bouilloire", "Four", "Micro-ondes"):
+            self.b.etalonner(nom)
+        self.assertEqual(self.b.derniers(), [])               # rien d'attribué pendant l'étalonnage
+        self.assertAlmostEqual(self.b.d.equipements[self.b.id("Four")]["saut_on"], 10.6, delta=0.15)
+        self.b.m.allumer("Four"); self.b.tourner(20)
+        self.b.m.allumer("Bouilloire"); self.b.tourner(20)
+        self.assertEqual(self.b.etats(), {"Four": "marche", "Bouilloire": "marche", "Micro-ondes": "arret"})
+        self.b.m.eteindre("Four"); self.b.tourner(10)
+        self.assertEqual(self.b.etats(), {"Four": "arret", "Bouilloire": "marche", "Micro-ondes": "arret"})
+        self.assertTrue(all(e["statut"] == "reconnu" for e in self.b.derniers(3)))
+
+    def test_appareils_semblables_signales_et_incertains(self):
+        self.b.etalonner("Bouilloire")
+        r = self.b.etalonner("Lave-vaisselle")
+        self.assertIn("Bouilloire", next(e for e in r["equipements"] if e["nom"] == "Lave-vaisselle")["semblables"])
+        self.b.m.allumer("Bouilloire"); self.b.tourner(10)
+        self.assertEqual(self.b.derniers()[0]["statut"], "incertain")
+        self.assertEqual(set(self.b.etats().values()), {"incertain"})
+        # correction : la bouilloire marche, le lave-vaisselle redevient inconnu
+        ev = self.b.derniers()[0]["id"]
+        self.b.d.corriger({"id": ev, "equipement": self.b.id("Bouilloire")})
+        self.assertEqual(self.b.etats()["Bouilloire"], "marche")
+        self.assertEqual(self.b.derniers()[0]["statut"], "corrige")
+
+    def test_le_pic_departage(self):
+        self.b.etalonner("Radiateur"); self.b.etalonner("Pompe")
+        self.b.m.allumer("Pompe"); self.b.tourner(10)
+        self.assertEqual(self.b.etats(), {"Pompe": "marche", "Radiateur": "arret"})
+
+    def test_derive_lente_ignoree(self):
+        for _ in range(100):                                    # 5 A en 100 s, comme une PAC qui module
+            self.b.m.fond += 0.05
+            self.b.tourner(1)
+        self.assertEqual(self.b.derniers(), [])
+
+    def test_appareil_inconnu(self):
+        self.b.etalonner("Four")
+        self.b.usage("Radiateur")
+        self.assertEqual([e["statut"] for e in self.b.derniers(2)], ["inconnu", "inconnu"])
+        self.assertEqual(self.b.etats(), {"Four": "arret"})
+
+    def test_essai_refuse_si_un_autre_appareil_change(self):
+        self.b.d.agir_etalonnage({"action": "demarrer", "capteur": "maison", "nom": "Four"})
+        self.b.m.allumer("Four"); self.b.tourner(10)
+        self.b.m.fond += 2.0
+        self.b.m.eteindre("Four")
+        self.b.tourner(10)
+        self.assertEqual(self.b.d.resume()["etalonnage"]["essais"], [])   # retour 2 A trop haut
+        self.assertIn("refusé", self.b.d.resume()["etalonnage"]["message"])
+
+    def test_coupure_rend_incertain_puis_arret_si_courant_faible(self):
+        self.b.etalonner("Four")
+        self.b.m.allumer("Four"); self.b.tourner(10)
+        self.b.t += 60
+        self.b.tourner(1)
+        self.assertEqual(self.b.etats()["Four"], "incertain")
+        self.b.t += 60
+        self.b.m.eteindre("Four")
+        self.b.tourner(5)
+        self.assertEqual(self.b.etats()["Four"], "arret")
+
+    def test_appareil_a_cycles_en_pause(self):
+        self.b.etalonner("Four")
+        self.b.d.agir_equipement({"action": "cycle", "id": self.b.id("Four"), "minutes": 5})
+        self.b.usage("Four")
+        self.assertEqual(self.b.etats()["Four"], "pause")
+        self.b.tourner(300)
+        self.assertEqual(self.b.etats()["Four"], "arret")
+
+    def test_entrees_invalides(self):
+        for charge in (b"x", b"[]", b'{"i":-1}', b'{"i":NaN}'):
+            self.b.d.traiter("maison", charge)
+        self.assertEqual(self.b.d.nb_rejets, 4)
+        for corps in ({"action": "demarrer", "capteur": "absent", "nom": "A"},
+                      {"action": "demarrer", "capteur": "maison", "nom": " "},
+                      {"action": "enregistrer"}):
+            with self.assertRaises(ValueError):
+                self.b.d.agir_etalonnage(corps)
+
+    def test_journee_melangee(self):
+        """120 usages au hasard, qui se chevauchent : au moins 8 marches sur 10 bien nommées."""
+        noms = ["Bouilloire", "Four", "Micro-ondes", "Pompe"]
+        for nom in noms:
+            self.b.etalonner(nom)
+        alea, bons, total = self.b.m.alea, 0, 0
+        for _ in range(240):
+            nom = alea.choice(noms)
+            if nom in self.b.m.en_marche:
+                self.b.m.eteindre(nom); attendu = "arret"
+            else:
+                self.b.m.allumer(nom); attendu = "marche"
+            self.b.tourner(alea.randint(5, 40))
+            total += 1
+            bons += self.b.etats()[nom] == attendu
+        print(f"\n[journée simulée] {bons}/{total} marches bien nommées")
+        self.assertGreaterEqual(bons / total, 0.8, f"{bons}/{total}")
+
+
+class TestCourantTotal(unittest.TestCase):
+    def test_base_et_dernier_courant(self):
+        with tempfile.TemporaryDirectory() as dossier:
+            b = Banc(f"{dossier}/m.sqlite", bruit=0.0, fond=2.0)
+            self.assertFalse(b.d.courant(None)["ok"])
+            b.t = 1_800_000_000 // 60 * 60 - 1.0
+            b.tourner(90)
+            c = b.d.courant(None)
+            self.assertEqual((c["ok"], c["i"], c["w"], c["capteur"]), (True, 2.0, 460, "maison"))
+            b.d.vider()
+            self.assertEqual(b.d.cx.execute("SELECT count(*) FROM courant_minute").fetchone()[0], 1)
+            lignes = b.d.courant_minutes(None, 0, 2**40)["minutes"]
+            self.assertEqual([x["n"] for x in lignes], [60, 30])    # écrite + encore en mémoire
+            b.d.vider(tout=True)
+            b.tourner(5)
+            b.d.vider(tout=True)                                     # même minute : fusion
+            self.assertEqual([x["n"] for x in b.d.courant_minutes("maison", 0, 2**40)["minutes"]], [60, 35])
+            b.t += 60
+            self.assertFalse(b.d.courant(None)["ok"])
+
+    def test_equipements_gardes_apres_redemarrage(self):
+        with tempfile.TemporaryDirectory() as dossier:
+            b = Banc(f"{dossier}/m.sqlite")
+            b.tourner(10); b.etalonner("Four")
+            d2 = Detecteur(f"{dossier}/m.sqlite", lambda: b.t)
+            self.assertEqual([e["etat"] for e in d2.resume()["equipements"]], ["incertain"])
+
+
+class TestAiguillage(unittest.TestCase):
+    def test_le_sujet_rapide_ne_cree_pas_de_boitier(self):
+        cfg = C.charger_config(None)
+        cfg["stockage"]["base"] = ":memory:"
+        s = C.Service(cfg)
+        s.recevoir("capteur/maison/rapide", b'{"boot":1,"seq":1,"i":3.2,"max":3.4}')
+        self.assertEqual(s.api_live()["appareils"], {})
+        self.assertEqual(s.api_courant({})["i"], 3.2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,8 +2,8 @@
    Garde l'habillage de l'appli (pages, styles, icônes) pour qu'elle s'ouvre même sans réseau,
    mais ne met JAMAIS les mesures (/api/) en cache : elles viennent toujours du collecteur. */
 "use strict";
-const CACHE = "ma-conso-v2";
-const COQUILLE = ["./", "index.html", "app.css", "app.js", "manifest.webmanifest",
+const CACHE = "ma-conso-v3";
+const COQUILLE = ["./", "index.html", "app.css", "app.js", "appareils.html", "appareils.js", "manifest.webmanifest",
   "icones/icone.svg", "icones/icone-180.png", "icones/icone-192.png", "icones/icone-512.png"];
 
 self.addEventListener("install", (e) => {

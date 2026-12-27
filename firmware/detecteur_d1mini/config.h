@@ -1,0 +1,24 @@
+// Réglages du détecteur d'équipement (D1 mini + 1 pince SCT-013-030, 30 A / 1 V)
+#pragma once
+
+#define DEVICE_ID        "maison"     // sujet MQTT : capteur/maison/rapide (pas d'espace)
+
+// Afficheur : mettre 1 sur la ligne de VOTRE écran, 0 sur l'autre (0 partout = pas d'écran).
+#define ECRAN_LCD_I2C    1            // cristal liquide 2 lignes avec module I2C au dos
+#define ECRAN_OLED_64X48 0            // petit écran OLED 0,66" empilé sur le D1 mini
+#define LCD_ADRESSE      0x27         // 0x27 ou 0x3F : le moniteur série liste les adresses trouvées
+#define LCD_COLONNES     16
+
+// Entrée A0 du D1 mini : 0 à 3,2 V, lue de 0 à 1023 (pont diviseur déjà sur la carte)
+#define VOLTS_PLEINE_ECHELLE 3.2f
+#define ICAL_DEFAUT      30.0f        // A par volt (fiche SCT-013-030). Se règle avec « cal 8.70 »
+
+// Une seconde = 4 fenêtres de 200 ms (10 périodes du secteur). On envoie la médiane,
+// insensible à une lecture parasitée par le Wi-Fi, et la plus forte fenêtre (pic de démarrage).
+#define NB_FENETRES      4
+#define FENETRE_US       200000UL
+#define PERIODE_ECH_US   700          // trop rapide, la lecture de A0 perturbe le Wi-Fi
+#define SEUIL_BRUIT      1.2f
+
+#define MQTT_PORT        1883
+#define MQTT_PREFIXE     "capteur"

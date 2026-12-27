@@ -1,0 +1,506 @@
+"""Détecteur d'équipement : reconnaît les appareils à leur saut de courant.
+
+Une pince posée sur l'arrivée générale envoie le courant total chaque seconde
+(sujet MQTT capteur/<id>/rapide). Quand un appareil démarre ou s'arrête, ce courant
+monte ou descend d'une marche. Ce module repère les marches, les compare aux
+signatures enregistrées pendant l'étalonnage et tient l'état de chaque appareil.
+
+Les mesures à la seconde restent en mémoire vive. La base reçoit les équipements, les
+événements et le courant total à la minute (écrit par lots, pour ménager la carte SD).
+Aucune dépendance.
+
+Limite connue : sans mesure de tension, les courants de deux appareils de nature
+différente (résistance, moteur) ne s'additionnent pas exactement. Les tolérances
+ci-dessous sont des points de départ, à régler sur des mesures réelles.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass
+from typing import Callable
+
+log = logging.getLogger("detecteur")
+
+SEUIL_SAUT_A = 0.4          # plus petite marche prise en compte (environ 90 W)
+TOLERANCE = 0.10            # écart relatif accepté avec la signature
+TOLERANCE_MIN_A = 0.25      # et jamais moins que cette valeur
+AMBIGU = 0.35               # deux candidats plus proches que cela : « incertain »
+FENETRE = 3                 # nombre de mesures pour juger que le courant est stable
+COUPURE_S = 15              # sans mesure pendant ce temps, on repart de zéro
+INSTABLE_MAX_S = 60         # au-delà, on accepte le niveau du moment
+ESSAIS = 3                  # essais demandés pendant l'étalonnage
+SILENCE_S = 10              # sans mesure depuis ce temps, le courant affiché n'est plus valable
+TENSION_NOMINALE = 230.0    # pas de tension mesurée : puissance estimée
+HISTORIQUE_S = 3600         # mesures gardées en mémoire pour la courbe
+
+MARCHE, ARRET, INCERTAIN = "marche", "arret", "incertain"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS equipements (
+    id        INTEGER PRIMARY KEY,
+    capteur   TEXT NOT NULL,
+    nom       TEXT NOT NULL,
+    saut_on   REAL NOT NULL,             -- marche au démarrage (A)
+    saut_off  REAL NOT NULL,             -- marche à l'arrêt (A, valeur positive)
+    pic       REAL NOT NULL,             -- pic au démarrage, au-dessus du niveau d'avant (A)
+    ecart     REAL NOT NULL,             -- plus grand écart entre les essais (A)
+    cycle_min INTEGER NOT NULL DEFAULT 0 -- pause normale d'un appareil à cycles (minutes)
+);
+CREATE TABLE IF NOT EXISTS evenements (
+    id         INTEGER PRIMARY KEY,
+    ts         INTEGER NOT NULL,
+    capteur    TEXT NOT NULL,
+    saut       REAL NOT NULL,            -- positif : démarrage, négatif : arrêt
+    pic        REAL NOT NULL,
+    equipement INTEGER,                  -- vide si inconnu ou incertain
+    statut     TEXT NOT NULL,            -- reconnu | incertain | inconnu | corrige
+    candidats  TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS evenements_ts ON evenements (ts);
+CREATE TABLE IF NOT EXISTS courant_minute (  -- courant total mesuré par la pince
+    capteur TEXT NOT NULL,
+    ts      INTEGER NOT NULL,                -- début de la minute, secondes Unix (UTC)
+    i_moy   REAL NOT NULL,
+    i_max   REAL NOT NULL,                   -- plus forte mesure à la seconde
+    n       INTEGER NOT NULL,                -- nombre de mesures
+    PRIMARY KEY (capteur, ts)
+) WITHOUT ROWID;
+"""
+
+
+@dataclass
+class Saut:
+    ts: float
+    delta: float
+    avant: float
+    apres: float
+    pic: float
+
+
+class Suivi:
+    """Suit le courant d'un capteur et signale chaque marche nette."""
+
+    def __init__(self):
+        self.points: deque = deque(maxlen=HISTORIQUE_S)     # (ts, courant)
+        self.fenetre: deque = deque(maxlen=FENETRE)
+        self.niveau: float | None = None                    # dernier niveau stable
+        self.stable = False
+        self.debut: float | None = None                     # début de la marche en cours
+        self.pic = 0.0
+        self.dernier_ts = 0.0
+        self.boot = self.seq = None
+        self.ecretage_ts = 0.0
+
+    def repartir(self) -> None:
+        self.fenetre.clear()
+        self.niveau = self.debut = None
+        self.stable = False
+
+    def ajouter(self, ts: float, i: float, pic: float) -> Saut | None:
+        self.points.append((ts, i))
+        self.dernier_ts = ts
+        self.fenetre.append(i)
+        moyenne = sum(self.fenetre) / len(self.fenetre)
+        etendue = max(self.fenetre) - min(self.fenetre)
+        self.stable = len(self.fenetre) == FENETRE and etendue <= max(0.25, 0.015 * moyenne)
+        if self.niveau is None:
+            if self.stable:
+                self.niveau = moyenne
+            return None
+
+        if self.debut is None and abs(i - self.niveau) >= SEUIL_SAUT_A / 2:
+            self.debut, self.pic = ts, pic
+        elif self.debut is not None:
+            self.pic = max(self.pic, pic)
+
+        if not self.stable:
+            if self.debut is not None and ts - self.debut > INSTABLE_MAX_S:
+                self.niveau, self.debut = moyenne, None     # variation continue, pas une marche
+            return None
+
+        ecart = moyenne - self.niveau
+        if abs(ecart) >= SEUIL_SAUT_A:
+            saut = Saut(self.debut if self.debut is not None else ts, ecart, self.niveau, moyenne,
+                        max(0.0, self.pic - self.niveau))
+            self.niveau, self.debut = moyenne, None
+            return saut
+        # petite dérive (pompe à chaleur qui module, réseau) : on suit sans rien signaler
+        self.niveau += 0.5 * ecart
+        self.debut = None
+        return None
+
+
+class Etalonnage:
+    """Enregistrement guidé d'un appareil : ESSAIS démarrages et arrêts."""
+
+    def __init__(self, capteur: str, nom: str, equipement: int | None):
+        self.capteur, self.nom, self.equipement = capteur, nom, equipement
+        self.essais: list[dict] = []
+        self.en_cours: Saut | None = None
+        self.message = ""
+
+    @property
+    def fini(self) -> bool:
+        return len(self.essais) >= ESSAIS
+
+    def saut(self, s: Saut) -> None:
+        if self.fini:
+            return
+        if self.en_cours is None:
+            if s.delta > 0:
+                self.en_cours, self.message = s, ""
+            else:
+                self.message = "Un autre appareil vient de s'arrêter. Attends que ce soit calme."
+            return
+        depart = self.en_cours
+        if s.apres > depart.avant + 0.3 * depart.delta:
+            return                                  # étape intermédiaire, l'appareil tourne encore
+        self.en_cours = None
+        on, off = depart.delta, -s.delta
+        retour = abs(s.apres - depart.avant)
+        if retour > max(TOLERANCE_MIN_A * 2, 0.15 * on):
+            self.message = "Essai refusé : un autre appareil a changé en même temps. Recommence."
+            return
+        self.message = ""
+        self.essais.append({"on": on, "off": off, "pic": depart.pic})
+
+    def signature(self) -> dict:
+        def moyenne(cle):
+            return sum(e[cle] for e in self.essais) / len(self.essais)
+        on, off = moyenne("on"), moyenne("off")
+        ecart = max(max(abs(e["on"] - on), abs(e["off"] - off)) for e in self.essais)
+        return {"saut_on": on, "saut_off": off, "pic": moyenne("pic"), "ecart": ecart}
+
+    def etape(self, suivi: Suivi | None) -> str:
+        if self.fini:
+            return "fini"
+        if self.en_cours is not None:
+            return "arreter"
+        if suivi is None or suivi.niveau is None or not suivi.stable:
+            return "attendre"
+        return "demarrer"
+
+
+def tolerance(reference: float, ecart: float) -> float:
+    return max(TOLERANCE_MIN_A, TOLERANCE * reference, 2 * ecart)
+
+
+class Detecteur:
+    def __init__(self, base: str, horloge: Callable[[], float] = time.time):
+        self.horloge = horloge
+        self.verrou = threading.RLock()
+        self.cx = sqlite3.connect(base, check_same_thread=False)
+        self.cx.row_factory = sqlite3.Row
+        self.cx.execute("PRAGMA journal_mode=WAL")
+        self.cx.execute("PRAGMA synchronous=NORMAL")
+        self.cx.executescript(SCHEMA)
+        self.suivis: dict[str, Suivi] = {}
+        self.etalonnage: Etalonnage | None = None
+        self.nb_rejets = 0
+        self.minutes: dict[tuple[str, int], list] = {}   # (capteur, minute) -> [somme, max, n]
+        self.equipements: dict[int, dict] = {}
+        # au démarrage on ne sait pas ce qui tourne : « incertain » jusqu'au premier indice
+        self.etats: dict[int, tuple[str, float]] = {}
+        self._charger()
+
+    def _charger(self) -> None:
+        self.equipements = {r["id"]: dict(r) for r in self.cx.execute("SELECT * FROM equipements")}
+        for ident in self.equipements:
+            self.etats.setdefault(ident, (INCERTAIN, self.horloge()))
+        self.etats = {i: e for i, e in self.etats.items() if i in self.equipements}
+
+    # -- réception ---------------------------------------------------------
+    def traiter(self, capteur: str, charge: bytes) -> None:
+        try:
+            msg = json.loads(charge)
+            i = float(msg["i"])
+            pic = float(msg.get("max", i))
+            boot, seq = msg.get("boot"), msg.get("seq")
+            if not (0 <= i < 1000 and 0 <= pic < 1000):
+                raise ValueError("courant hors limites")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            with self.verrou:
+                self.nb_rejets += 1
+            return
+        ts = self.horloge()
+        with self.verrou:
+            suivi = self.suivis.setdefault(capteur, Suivi())
+            if seq is not None and boot == suivi.boot and seq == suivi.seq:
+                return                                          # message reçu deux fois
+            if suivi.dernier_ts and (ts - suivi.dernier_ts > COUPURE_S or boot != suivi.boot):
+                # des démarrages ont pu nous échapper : ce qui tournait devient incertain
+                suivi.repartir()
+                for ident in self._du_capteur(capteur):
+                    self._poser(ident, INCERTAIN, ts)
+            suivi.boot, suivi.seq = boot, seq
+            if msg.get("ecr"):
+                suivi.ecretage_ts = ts
+            m = self.minutes.setdefault((capteur, int(ts // 60 * 60)), [0.0, 0.0, 0])
+            m[0] += i; m[1] = max(m[1], i); m[2] += 1
+            saut = suivi.ajouter(ts, i, pic)
+            if saut:
+                if self.etalonnage and self.etalonnage.capteur == capteur:
+                    self.etalonnage.saut(saut)
+                else:
+                    self._identifier(capteur, saut)
+            if suivi.stable and suivi.niveau is not None:
+                self._arrets_manques(capteur, suivi.niveau, ts)
+
+    def _du_capteur(self, capteur: str) -> list[int]:
+        return [i for i, e in self.equipements.items() if e["capteur"] == capteur]
+
+    def _poser(self, ident: int, etat: str, ts: float) -> None:
+        if self.etats.get(ident, (None,))[0] != etat:
+            self.etats[ident] = (etat, ts)
+
+    def _arrets_manques(self, capteur: str, niveau: float, ts: float) -> None:
+        """Un appareil ne peut pas tourner si le courant total est plus faible que le sien."""
+        for ident in self._du_capteur(capteur):
+            e = self.equipements[ident]
+            besoin = min(e["saut_on"], e["saut_off"])
+            if self.etats[ident][0] != ARRET and niveau < besoin - tolerance(besoin, e["ecart"]):
+                self._poser(ident, ARRET, ts)
+
+    # -- reconnaissance ------------------------------------------------------
+    def _identifier(self, capteur: str, s: Saut) -> None:
+        demarre = s.delta > 0
+        cle, impossible = ("saut_on", MARCHE) if demarre else ("saut_off", ARRET)
+        notes = []
+        for ident in self._du_capteur(capteur):
+            e = self.equipements[ident]
+            if self.etats[ident][0] == impossible:              # déjà en marche, ou déjà arrêté
+                continue
+            note = abs(abs(s.delta) - e[cle]) / tolerance(e[cle], e["ecart"])
+            if note <= 1:
+                notes.append((note, ident))
+        notes.sort()
+        proches = [ident for note, ident in notes if note - notes[0][0] < AMBIGU]
+        if demarre and len(proches) > 1:
+            proches = self._departager_par_pic(proches, s.pic)
+
+        trouve = proches[0] if len(proches) == 1 else None
+        statut = "reconnu" if trouve else ("incertain" if proches else "inconnu")
+        if trouve:
+            self._poser(trouve, MARCHE if demarre else ARRET, s.ts)
+        else:
+            for ident in proches:
+                self._poser(ident, INCERTAIN, s.ts)
+        with self.cx:
+            self.cx.execute(
+                "INSERT INTO evenements (ts, capteur, saut, pic, equipement, statut, candidats) VALUES (?,?,?,?,?,?,?)",
+                (int(s.ts), capteur, s.delta, s.pic, trouve, statut, json.dumps(proches)))
+
+    def _departager_par_pic(self, idents: list[int], pic: float) -> list[int]:
+        """Même marche mais pics de démarrage bien différents : le pic tranche."""
+        ecarts = sorted((abs(self.equipements[i]["pic"] - pic), i) for i in idents)
+        if ecarts[1][0] - ecarts[0][0] > max(1.0, 0.2 * pic):
+            return [ecarts[0][1]]
+        return idents
+
+    # -- actions de l'appli ----------------------------------------------------
+    def agir_etalonnage(self, corps: dict) -> dict:
+        action = corps.get("action")
+        with self.verrou:
+            if action == "demarrer":
+                capteur = str(corps["capteur"])
+                if capteur not in self.suivis:
+                    raise ValueError("aucune mesure reçue de ce capteur")
+                equipement = corps.get("equipement")
+                if equipement is not None:
+                    equipement = int(equipement)
+                    nom = self._existant(equipement)["nom"]
+                else:
+                    nom = _nom(corps.get("nom"))
+                    if any(e["nom"].lower() == nom.lower() for e in self.equipements.values()):
+                        raise ValueError("un appareil porte déjà ce nom")
+                self.etalonnage = Etalonnage(capteur, nom, equipement)
+            elif action == "annuler":
+                self.etalonnage = None
+            elif action == "enregistrer":
+                et = self.etalonnage
+                if et is None or not et.fini:
+                    raise ValueError("étalonnage pas terminé")
+                g = et.signature()
+                valeurs = (et.capteur, et.nom, g["saut_on"], g["saut_off"], g["pic"], g["ecart"])
+                with self.cx:
+                    if et.equipement is None:
+                        self.cx.execute("""INSERT INTO equipements (capteur, nom, saut_on, saut_off, pic, ecart)
+                                           VALUES (?,?,?,?,?,?)""", valeurs)
+                    else:
+                        self.cx.execute("""UPDATE equipements SET capteur=?, nom=?, saut_on=?, saut_off=?,
+                                           pic=?, ecart=? WHERE id=?""", (*valeurs, et.equipement))
+                avant = set(self.equipements)
+                self._charger()
+                for ident in (set(self.equipements) - avant) | ({et.equipement} - {None}):
+                    self.etats[ident] = (ARRET, self.horloge())   # l'étalonnage finit appareil arrêté
+                self.etalonnage = None
+            else:
+                raise ValueError("action inconnue")
+        return self.resume()
+
+    def agir_equipement(self, corps: dict) -> dict:
+        action, ident = corps.get("action"), int(corps["id"])
+        with self.verrou:
+            self._existant(ident)
+            with self.cx:
+                if action == "renommer":
+                    self.cx.execute("UPDATE equipements SET nom=? WHERE id=?", (_nom(corps.get("nom")), ident))
+                elif action == "cycle":
+                    minutes = int(corps["minutes"])
+                    if not 0 <= minutes <= 240:
+                        raise ValueError("durée de pause invalide")
+                    self.cx.execute("UPDATE equipements SET cycle_min=? WHERE id=?", (minutes, ident))
+                elif action == "supprimer":
+                    self.cx.execute("DELETE FROM equipements WHERE id=?", (ident,))
+                    self.cx.execute("""UPDATE evenements SET equipement=NULL, statut='inconnu'
+                                       WHERE equipement=?""", (ident,))
+                else:
+                    raise ValueError("action inconnue")
+            self._charger()
+        return self.resume()
+
+    def corriger(self, corps: dict) -> dict:
+        """L'utilisateur dit quel appareil était vraiment derrière un événement."""
+        ident_ev, ident = int(corps["id"]), int(corps["equipement"])
+        with self.verrou:
+            self._existant(ident)
+            ev = self.cx.execute("SELECT * FROM evenements WHERE id=?", (ident_ev,)).fetchone()
+            if ev is None:
+                raise ValueError("événement inconnu")
+            touches = {ident, *json.loads(ev["candidats"])} | ({ev["equipement"]} - {None})
+            with self.cx:
+                self.cx.execute("UPDATE evenements SET equipement=?, statut='corrige' WHERE id=?", (ident, ident_ev))
+            for autre in touches & set(self.equipements):
+                plus_recent = self.cx.execute(
+                    "SELECT 1 FROM evenements WHERE equipement=? AND id>? LIMIT 1", (autre, ident_ev)).fetchone()
+                if plus_recent:
+                    continue                                     # son état vient d'un événement plus récent
+                if autre == ident:
+                    self.etats[autre] = (MARCHE if ev["saut"] > 0 else ARRET, ev["ts"])
+                else:                                            # ce n'était pas lui : état d'avant
+                    dernier = self.cx.execute(
+                        "SELECT saut, ts FROM evenements WHERE equipement=? ORDER BY id DESC LIMIT 1",
+                        (autre,)).fetchone()
+                    self.etats[autre] = ((MARCHE if dernier["saut"] > 0 else ARRET, dernier["ts"])
+                                         if dernier else (INCERTAIN, ev["ts"]))
+        return self.resume()
+
+    def _existant(self, ident: int) -> dict:
+        if ident not in self.equipements:
+            raise ValueError("appareil inconnu")
+        return self.equipements[ident]
+
+    # -- courant total en base ---------------------------------------------------
+    def vider(self, tout: bool = False) -> None:
+        """Écrit les minutes terminées en une seule transaction (toutes si tout=True)."""
+        limite = int(self.horloge() // 60 * 60)
+        with self.verrou:
+            cles = [c for c in self.minutes if tout or c[1] < limite]
+            if not cles:
+                return
+            with self.cx:
+                self.cx.executemany(
+                    """INSERT INTO courant_minute VALUES (?,?,?,?,?)
+                       ON CONFLICT(capteur, ts) DO UPDATE SET
+                         i_moy = (i_moy*n + excluded.i_moy*excluded.n) / (n + excluded.n),
+                         i_max = max(i_max, excluded.i_max), n = n + excluded.n""",
+                    [(c, ts, m[0] / m[2], m[1], m[2]) for (c, ts), m in
+                     ((k, self.minutes[k]) for k in cles)])
+            for c in cles:                      # seulement si l'écriture a réussi
+                del self.minutes[c]
+
+    def courant(self, capteur: str | None) -> dict:
+        """Dernier courant total, en réponse courte pour un petit afficheur (ampèremètre)."""
+        with self.verrou:
+            if not capteur and self.suivis:
+                capteur = max(self.suivis, key=lambda c: self.suivis[c].dernier_ts)
+            suivi = self.suivis.get(capteur or "")
+            if suivi is None or not suivi.points:
+                return {"ok": False, "i": 0, "w": 0, "age": -1}
+            i, age = suivi.points[-1][1], self.horloge() - suivi.dernier_ts
+        return {"ok": age <= SILENCE_S, "i": round(i, 2), "w": round(i * TENSION_NOMINALE),
+                "age": round(age), "capteur": capteur}
+
+    def courant_minutes(self, capteur: str | None, depuis: int, jusqua: int) -> dict:
+        """Courant total minute par minute, y compris les minutes pas encore écrites."""
+        with self.verrou:
+            res = {(r["capteur"], r["ts"]): dict(r) for r in self.cx.execute(
+                "SELECT * FROM courant_minute WHERE ts >= ? AND ts < ?", (depuis, jusqua))}
+            for (c, ts), (somme, maxi, n) in self.minutes.items():
+                if depuis <= ts < jusqua:
+                    ecrit = res.get((c, ts))
+                    if ecrit:
+                        somme += ecrit["i_moy"] * ecrit["n"]
+                        maxi, n = max(maxi, ecrit["i_max"]), n + ecrit["n"]
+                    res[(c, ts)] = {"capteur": c, "ts": ts, "i_moy": somme / n, "i_max": maxi, "n": n}
+        return {"minutes": [res[k] for k in sorted(res) if not capteur or k[0] == capteur]}
+
+    def menage(self, jours: int) -> None:
+        limite = (int(self.horloge() - jours * 86400),)
+        with self.verrou, self.cx:
+            self.cx.execute("DELETE FROM evenements WHERE ts < ?", limite)
+            self.cx.execute("DELETE FROM courant_minute WHERE ts < ?", limite)
+
+    # -- réponses de l'API -------------------------------------------------------
+    def resume(self) -> dict:
+        maintenant = self.horloge()
+        with self.verrou:
+            capteurs = [{"id": c, "age": maintenant - s.dernier_ts, "i": s.points[-1][1],
+                         "stable": s.stable,
+                         "ecretage": bool(s.ecretage_ts) and maintenant - s.ecretage_ts < 86400}
+                        for c, s in sorted(self.suivis.items()) if s.points]
+            equipements = []
+            for ident, e in sorted(self.equipements.items(), key=lambda x: x[1]["nom"].lower()):
+                etat, depuis = self.etats[ident]
+                pause = (etat == ARRET and e["cycle_min"] > 0 and maintenant - depuis < e["cycle_min"] * 60
+                         and self._a_tourne(ident))
+                equipements.append({**e, "etat": "pause" if pause else etat, "depuis": depuis,
+                                    "semblables": self._semblables(e, ident)})
+            evenements = []
+            for r in self.cx.execute("SELECT * FROM evenements ORDER BY id DESC LIMIT 50"):
+                evenements.append({**dict(r), "candidats": json.loads(r["candidats"])})
+            return {"maintenant": maintenant, "capteurs": capteurs, "equipements": equipements,
+                    "evenements": evenements, "etalonnage": self._resume_etalonnage()}
+
+    def _a_tourne(self, ident: int) -> bool:
+        return self.cx.execute("SELECT 1 FROM evenements WHERE equipement=? LIMIT 1", (ident,)).fetchone() is not None
+
+    def _semblables(self, g: dict, sauf: int | None) -> list[str]:
+        """Appareils du même capteur que l'on risque de confondre avec cette signature."""
+        return [e["nom"] for i, e in self.equipements.items()
+                if i != sauf and e["capteur"] == g["capteur"]
+                and abs(e["saut_on"] - g["saut_on"]) <= max(tolerance(e["saut_on"], e["ecart"]),
+                                                            tolerance(g["saut_on"], g["ecart"]))
+                and abs(e["pic"] - g["pic"]) <= max(1.0, 0.2 * g["pic"])]
+
+    def _resume_etalonnage(self) -> dict | None:
+        et = self.etalonnage
+        if et is None:
+            return None
+        res = {"capteur": et.capteur, "nom": et.nom, "etape": et.etape(self.suivis.get(et.capteur)),
+               "essais": et.essais, "total": ESSAIS, "message": et.message}
+        if et.fini:
+            g = et.signature()
+            res["signature"] = g
+            res["stable"] = g["ecart"] <= max(TOLERANCE_MIN_A, 0.15 * g["saut_on"])
+            res["semblables"] = self._semblables({**g, "capteur": et.capteur}, et.equipement)
+        return res
+
+    def courbe(self, capteur: str, duree: int) -> dict:
+        limite = self.horloge() - min(max(duree, 10), HISTORIQUE_S)
+        with self.verrou:
+            suivi = self.suivis.get(capteur)
+            points = [(round(t, 1), round(i, 3)) for t, i in suivi.points if t >= limite] if suivi else []
+        return {"capteur": capteur, "points": points}
+
+
+def _nom(valeur) -> str:
+    nom = str(valeur or "").strip()[:32]
+    if not nom:
+        raise ValueError("nom manquant")
+    return nom
