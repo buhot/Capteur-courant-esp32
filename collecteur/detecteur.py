@@ -35,7 +35,7 @@ COUPURE_S = 15              # sans mesure pendant ce temps, on repart de zéro
 INSTABLE_MAX_S = 60         # au-delà, on accepte le niveau du moment
 ESSAIS = 3                  # essais demandés pendant l'étalonnage
 SILENCE_S = 10              # sans mesure depuis ce temps, le courant affiché n'est plus valable
-TENSION_NOMINALE = 230.0    # pas de tension mesurée : puissance estimée
+TENSION_NOMINALE = 226.0    # pas de tension mesurée : watts estimés (valeur de l'ancien programme)
 HISTORIQUE_S = 3600         # mesures gardées en mémoire pour la courbe
 
 MARCHE, ARRET, INCERTAIN = "marche", "arret", "incertain"

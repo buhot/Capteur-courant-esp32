@@ -40,7 +40,7 @@ que les étapes de la partie 6 ne sont pas faites à la main.
 | `collecteur/site/app/` | Appli smartphone « Ma conso » (PWA à ajouter à l'écran d'accueil), icônes dans `app/icones/` |
 | `collecteur/detecteur.py` | Détecteur d'équipement : reconnaît les appareils à leur saut de courant (partie 7) |
 | `firmware/detecteur_d1mini/` | Programme du D1 mini : une pince sur l'arrivée générale, une mesure par seconde |
-| `firmware/amperemetre_d1mini/` | Exemple : ampèremètre à aiguille qui lit le courant total |
+| `firmware/amperemetre_d1mini/` | Ampèremètre vintage : aiguille déplacée par un servomoteur selon le courant total |
 | `collecteur/config.example.toml` | Configuration du service |
 | `collecteur/deploiement/` | Script d'installation, service systemd, configuration Mosquitto |
 | `collecteur/outils/simulateur.py` | Faux boîtier, pour tester le Raspberry sans le prototype |
@@ -536,21 +536,22 @@ Si la pince ou le boîtier ne se retirent pas sans ouvrir le tableau, c'est le t
    `pip install esptool` puis `python -m esptool --port COM3 read_flash 0 0x400000 ancien-d1mini.bin` (adapter le port).
    Retour en arrière : `python -m esptool --port COM3 write_flash 0 ancien-d1mini.bin`.
 2. IDE Arduino : carte « LOLIN(WEMOS) D1 R2 & mini », bibliothèques PubSubClient et LiquidCrystal_I2C (ou U8g2).
-3. Copier `secrets.example.h` en `secrets.h`, le remplir ; choisir l'écran dans `config.h` ; téléverser.
+3. Copier `secrets.example.h` en `secrets.h`, le remplir (Wi-Fi de l'ancien programme, compte MQTT du boîtier ESP32) ; téléverser.
+   L'écran LCD 0x27, la calibration 29 et l'envoi vers `courants.php` sont déjà repris de l'ancien programme.
 4. Moniteur série à 115200 bauds : `etat`, `bruit` (pince hors du câble), `cal 8.70` (courant réel connu).
 
 Avec `OTA_MDP` rempli, les mises à jour suivantes se font par Wi-Fi, sans ressortir le boîtier.
 
 ### Message envoyé chaque seconde
 
-`{"fw":"0.1.0","boot":123,"seq":42,"i":8.702,"max":8.810,"ecr":0}` : `i` courant médian de la seconde,
+`{"fw":"0.2.0","boot":123,"seq":42,"i":8.702,"max":8.810,"ecr":0}` : `i` courant médian de la seconde,
 `max` plus forte fenêtre de 200 ms (pic de démarrage), `ecr` = 1 si la pince ou l'entrée sature.
 
 ### Courant total pour l'ampèremètre et les autres montages
 
 | Route | Contenu |
 | --- | --- |
-| `GET /api/courant` | `{"ok": true, "i": 12.34, "w": 2838, "age": 1, "capteur": "maison"}`. `ok` faux si la dernière mesure a plus de 10 s ; `w` estimé à 230 V |
+| `GET /api/courant` | `{"ok": true, "i": 12.34, "w": 2838, "age": 1, "capteur": "maison"}`. `ok` faux si la dernière mesure a plus de 10 s ; `w` estimé à 226 V |
 | `GET /api/courant/minutes?depuis=<unix>&jusqua=<unix>` | Moyenne et maximum par minute (24 h par défaut) |
 | `GET /api/courbe?capteur=maison&duree=300` | Mesures à la seconde, 1 h au plus, en mémoire seulement |
 | `GET /api/equipements` | Appareils, états, 50 derniers événements, étalonnage en cours |
@@ -558,8 +559,25 @@ Avec `OTA_MDP` rempli, les mises à jour suivantes se font par Wi-Fi, sans resso
 
 Table SQLite `courant_minute` (`capteur`, `ts`, `i_moy`, `i_max`, `n`), écrite toutes les 5 minutes.
 
+### Aiguille de l'ampèremètre vintage (servomoteur)
+
+`firmware/amperemetre_d1mini/` : un D1 mini lit `/api/courant` toutes les 2 s et place l'aiguille avec un
+petit servomoteur. Le mécanisme d'origine n'est pas utilisé, il n'y a aucun 230 V dans ce montage.
+
+| Servomoteur | D1 mini |
+| --- | --- |
+| Signal (orange ou jaune) | D5 |
+| + (rouge) | 5V |
+| − (marron ou noir) | G |
+
+Alimenter par un chargeur USB d'au moins 1 A ; si le D1 mini redémarre quand l'aiguille bouge, ajouter un
+condensateur de 470 µF entre 5V et G. Réglage au moniteur série (115200 bauds) : taper un angle, par exemple
+`90`, noter l'angle de chaque trait du cadran et les recopier dans la table `CADRAN` ; `auto` reprend la mesure.
+Commencer avec l'aiguille **démontée**, pour ne pas la forcer contre une butée.
+
 ### Limites
 
+- La pince sature un peu au-dessus de 30 A (accepté par Vincent) : au-delà, les sauts ne sont plus fiables.
 - Deux appareils de même courant et de même pic restent « incertains » ; on corrige dans l'historique.
 - Deux démarrages à moins de 3 secondes d'intervalle comptent pour une seule marche.
 - Sans tension mesurée, les courants d'un moteur et d'une résistance ne s'additionnent pas exactement.

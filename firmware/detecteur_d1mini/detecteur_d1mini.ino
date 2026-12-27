@@ -33,7 +33,7 @@
   #include "secrets.example.h"
 #endif
 
-#define VERSION_FW "0.1.0"
+#define VERSION_FW "0.2.0"
 
 struct Reglages { uint32_t marque; float ical, bruit; };
 const uint32_t MARQUE = 0xDE7EC701;
@@ -105,19 +105,24 @@ void demarrerEcran() {
 }
 
 void afficher() {
-  char l1[24], l2[24];
-  snprintf(l1, sizeof(l1), "%.2f A", courant);
-  snprintf(l2, sizeof(l2), "%.0f W %s", courant * 230.0f,
-           ecretage ? "MAX!" : mqtt.connected() ? "ok" : "--");
+  const char *lien = ecretage ? "MAX!" : mqtt.connected() ? "ok" : "--";
 #if ECRAN_LCD_I2C
+  char l1[24], l2[24];
+  snprintf(l1, sizeof(l1), "Courant : %.2fA", courant);
+  snprintf(l2, sizeof(l2), "%.0f W  %s", courant * TENSION_ESTIMEE, lien);
   char ligne[LCD_COLONNES + 1];
   lcd.setCursor(0, 0); snprintf(ligne, sizeof(ligne), "%-*s", LCD_COLONNES, l1); lcd.print(ligne);
   lcd.setCursor(0, 1); snprintf(ligne, sizeof(ligne), "%-*s", LCD_COLONNES, l2); lcd.print(ligne);
 #elif ECRAN_OLED_64X48
+  char l1[24], l2[24];
+  snprintf(l1, sizeof(l1), "%.2f A", courant);
+  snprintf(l2, sizeof(l2), "%.0f W %s", courant * TENSION_ESTIMEE, lien);
   oled.clearBuffer();
   oled.setFont(u8g2_font_7x13B_tf); oled.drawStr(0, 18, l1);
   oled.setFont(u8g2_font_6x10_tf);  oled.drawStr(0, 38, l2);
   oled.sendBuffer();
+#else
+  (void)lien;
 #endif
 }
 
@@ -142,6 +147,29 @@ void envoyer() {
   snprintf(msg, sizeof(msg), "{\"fw\":\"%s\",\"boot\":%u,\"seq\":%u,\"i\":%.3f,\"max\":%.3f,\"ecr\":%d}",
            VERSION_FW, numeroDemarrage, ++sequence, courant, pic, ecretage ? 1 : 0);
   mqtt.publish(sujet, msg);
+}
+
+// Même requête que l'ancien programme. Délais courts : une panne de la page PHP ne doit pas
+// ralentir la mesure ; après un échec on attend une minute avant de réessayer.
+void envoyerAncien() {
+#if ANCIEN_ENVOI
+  static uint32_t dernier = 0, attente = 0;
+  if (WiFi.status() != WL_CONNECTED || millis() - dernier < attente) return;
+  dernier = millis();
+  WiFiClient client;
+  client.setTimeout(300);
+  if (!client.connect(ANCIEN_HOTE, ANCIEN_PORT)) {
+    attente = 60000;
+    Serial.println("[php] page injoignable");
+    return;
+  }
+  attente = ANCIEN_TOUTES_S * 1000UL;
+  client.printf("GET %s%.2f HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n",
+                ANCIEN_CHEMIN, courant, ANCIEN_HOTE);
+  const uint32_t t0 = millis();                    // laisse la page finir avant de raccrocher
+  while (client.connected() && !client.available() && millis() - t0 < 150) delay(5);
+  client.stop();
+#endif
 }
 
 // -- moniteur série ----------------------------------------------------------------
@@ -201,6 +229,7 @@ void loop() {
   static uint32_t prochain = millis();
   mesurerUneSeconde();                 // environ 0,8 s ; le reste sert à l'écran et au réseau
   envoyer();
+  envoyerAncien();
   afficher();
   lireCommande();
   gererReseau();

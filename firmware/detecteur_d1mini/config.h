@@ -9,9 +9,11 @@
 #define LCD_ADRESSE      0x27         // 0x27 ou 0x3F : le moniteur série liste les adresses trouvées
 #define LCD_COLONNES     16
 
-// Entrée A0 du D1 mini : 0 à 3,2 V, lue de 0 à 1023 (pont diviseur déjà sur la carte)
-#define VOLTS_PLEINE_ECHELLE 3.2f
-#define ICAL_DEFAUT      30.0f        // A par volt (fiche SCT-013-030). Se règle avec « cal 8.70 »
+// Réglage repris de l'ancien programme : EmonLib, calibration 29, pleine échelle comptée à 3,3 V.
+// Les ampères affichés restent donc les mêmes qu'avant. Se corrige avec « cal 8.70 ».
+#define VOLTS_PLEINE_ECHELLE 3.3f
+#define ICAL_DEFAUT      29.0f        // A par volt
+#define TENSION_ESTIMEE  226.0f       // V, pour les watts affichés (valeur de l'ancien programme)
 
 // Une seconde = 4 fenêtres de 200 ms (10 périodes du secteur). On envoie la médiane,
 // insensible à une lecture parasitée par le Wi-Fi, et la plus forte fenêtre (pic de démarrage).
@@ -19,6 +21,14 @@
 #define FENETRE_US       200000UL
 #define PERIODE_ECH_US   700          // trop rapide, la lecture de A0 perturbe le Wi-Fi
 #define SEUIL_BRUIT      1.2f
+
+// Ancien envoi vers la page PHP du Raspberry (base MySQL), gardé à côté du nouveau.
+// Toutes les 10 s au lieu de plusieurs fois par seconde, pour ménager la carte SD. 0 = supprimé.
+#define ANCIEN_ENVOI     1
+#define ANCIEN_HOTE      "192.168.1.13"
+#define ANCIEN_PORT      80
+#define ANCIEN_CHEMIN    "/courants.php/?courant1="
+#define ANCIEN_TOUTES_S  10
 
 #define MQTT_PORT        1883
 #define MQTT_PREFIXE     "capteur"

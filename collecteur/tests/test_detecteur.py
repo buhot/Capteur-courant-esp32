@@ -164,7 +164,7 @@ class TestCourantTotal(unittest.TestCase):
             b.t = 1_800_000_000 // 60 * 60 - 1.0
             b.tourner(90)
             c = b.d.courant(None)
-            self.assertEqual((c["ok"], c["i"], c["w"], c["capteur"]), (True, 2.0, 460, "maison"))
+            self.assertEqual((c["ok"], c["i"], c["w"], c["capteur"]), (True, 2.0, 452, "maison"))
             b.d.vider()
             self.assertEqual(b.d.cx.execute("SELECT count(*) FROM courant_minute").fetchone()[0], 1)
             lignes = b.d.courant_minutes(None, 0, 2**40)["minutes"]

@@ -5,11 +5,11 @@
 #include "../detecteur_d1mini/config.h"
 #include "../detecteur_d1mini/mesure.h"
 
-// sinus de `ampere` efficaces vu par A0 (pince 30 A/V, centre à 1,6 V), arrondi comme le vrai
+// sinus de `ampere` efficaces vu par A0 (centre à mi-échelle), arrondi comme le vrai
 static Fenetre simuler(double ampere) {
   Fenetre f;
   for (double t = 0; t < FENETRE_US; t += PERIODE_ECH_US) {
-    double v = 1.6 + ampere / ICAL_DEFAUT * sqrt(2) * sin(2 * M_PI * 50 * t / 1e6);
+    double v = VOLTS_PLEINE_ECHELLE / 2 + ampere / ICAL_DEFAUT * sqrt(2) * sin(2 * M_PI * 50 * t / 1e6);
     int brut = (int)(v / VOLTS_PLEINE_ECHELLE * 1023);
     f.ajouter(brut < 0 ? 0 : brut > 1023 ? 1023 : brut);
   }
