@@ -417,8 +417,11 @@ class Detecteur:
     def courant(self, capteur: str | None) -> dict:
         """Dernier courant total, en réponse courte pour un petit afficheur (ampèremètre)."""
         with self.verrou:
+            if not capteur and len(self.suivis) > 1:         # ne jamais deviner entre deux pinces
+                return {"ok": False, "i": 0, "w": 0, "age": -1,
+                        "erreur": "plusieurs capteurs : ajouter ?capteur=" + " ou ".join(sorted(self.suivis))}
             if not capteur and self.suivis:
-                capteur = max(self.suivis, key=lambda c: self.suivis[c].dernier_ts)
+                capteur = next(iter(self.suivis))
             suivi = self.suivis.get(capteur or "")
             if suivi is None or not suivi.points:
                 return {"ok": False, "i": 0, "w": 0, "age": -1}

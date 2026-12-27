@@ -19,7 +19,8 @@
   #include "secrets.example.h"
 #endif
 
-const char *ADRESSE = "http://192.168.1.13:8080/api/courant";
+// « maison » = DEVICE_ID du D1 mini de la pince à afficher (config.h du détecteur)
+const char *ADRESSE = "http://192.168.1.13:8080/api/courant?capteur=maison";
 const int BROCHE_SERVO = D5;
 const float PAS_DEGRES = 1.0;          // vitesse : degrés toutes les 20 ms
 const float JEU_DEGRES = 1.0;          // plus petit déplacement, évite que l'aiguille tremble

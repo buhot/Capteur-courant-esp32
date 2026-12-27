@@ -176,6 +176,19 @@ class TestCourantTotal(unittest.TestCase):
             b.t += 60
             self.assertFalse(b.d.courant(None)["ok"])
 
+    def test_deux_pinces_jamais_melangees(self):
+        b = Banc(fond=2.0, bruit=0.0)
+        for k in range(120):
+            b.tourner(1)
+            b.d.traiter("ancienne", json.dumps({"boot": 9, "seq": k, "i": 20.0, "max": 20.0}).encode())
+        self.assertEqual(b.d.courant("maison")["i"], 2.0)
+        self.assertEqual(b.d.courant("ancienne")["i"], 20.0)
+        self.assertFalse(b.d.courant(None)["ok"])                # sans nom, on ne devine pas
+        self.assertFalse(b.d.courant("absente")["ok"])
+        moyennes = {(m["capteur"], m["i_moy"]) for m in b.d.courant_minutes(None, 0, 2**40)["minutes"]}
+        self.assertEqual(moyennes, {("maison", 2.0), ("ancienne", 20.0)})
+        self.assertEqual(b.derniers(), [])                       # pas de faux saut entre les deux
+
     def test_equipements_gardes_apres_redemarrage(self):
         with tempfile.TemporaryDirectory() as dossier:
             b = Banc(f"{dossier}/m.sqlite")

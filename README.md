@@ -514,7 +514,7 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
 
 ## 7. Détecteur d'équipement (D1 mini + 1 pince)
 
-Une pince sur l'arrivée générale envoie le courant total chaque seconde. Le collecteur repère les
+Une pince sur l'arrivée générale envoie le courant total chaque seconde. Chaque pince a son nom : les mesures ne sont jamais mélangées ni additionnées. Le collecteur repère les
 marches de courant, les compare aux signatures enregistrées et affiche chaque appareil « en marche »,
 « arrêté » ou « incertain » sur `http://<raspberry>:8080/app/appareils.html` (lien dans « Ma conso »).
 Pas de transfo : on compare des ampères, pas des watts.
@@ -527,20 +527,31 @@ Pas de transfo : on compare des ampères, pas des watts.
                                                        └─ /api/courant ──> D1 mini de l'ampèremètre
 ```
 
-### Sauvegarder l'ancien programme du D1 mini, puis installer le nouveau
+### Installer la nouvelle pince
 
-Boîtier **sorti du tableau et débranché de son alimentation**, relié au PC par USB seulement.
-Si la pince ou le boîtier ne se retirent pas sans ouvrir le tableau, c'est le travail d'un électricien.
+La pince est **ajoutée**, avec son propre D1 mini : l'ancien D1 mini garde son programme et sa pince, rien n'y change.
 
-1. Copie complète de la carte (4 Mo), à garder précieusement car elle contient le mot de passe du Wi-Fi :
-   `pip install esptool` puis `python -m esptool --port COM3 read_flash 0 0x400000 ancien-d1mini.bin` (adapter le port).
-   Retour en arrière : `python -m esptool --port COM3 write_flash 0 ancien-d1mini.bin`.
-2. IDE Arduino : carte « LOLIN(WEMOS) D1 R2 & mini », bibliothèques PubSubClient et LiquidCrystal_I2C (ou U8g2).
-3. Copier `secrets.example.h` en `secrets.h`, le remplir (Wi-Fi de l'ancien programme, compte MQTT du boîtier ESP32) ; téléverser.
-   L'écran LCD 0x27, la calibration 29 et l'envoi vers `courants.php` sont déjà repris de l'ancien programme.
-4. Moniteur série à 115200 bauds : `etat`, `bruit` (pince hors du câble), `cal 8.70` (courant réel connu).
+```
+ 3,3 V ──[10 kΩ]──┬──[10 kΩ]── G        fil 1 de la pince ── point milieu
+                  ├── + 10 µF − ── G     fil 2 de la pince ── A0
+             point milieu
+```
+
+Pince SCT-013-030 (30 A / 1 V, résistance interne). Écran LCD I2C facultatif : SDA sur D2, SCL sur D1, 5V, G.
+Montage, téléversement et essais se font sur table. La pose de la pince dans le tableau est le travail d'un
+électricien ; elle entoure **un seul fil**, la phase de l'arrivée générale.
+
+1. IDE Arduino : carte « LOLIN(WEMOS) D1 R2 & mini », bibliothèques PubSubClient et LiquidCrystal_I2C.
+2. Copier `secrets.example.h` en `secrets.h`, le remplir (Wi-Fi, compte MQTT du boîtier ESP32) ; téléverser.
+3. Moniteur série à 115200 bauds : `etat`, puis `bruit` (pince hors de tout câble).
+4. Une fois posée : `cal 8.70` avec le courant réel, par exemple celui de l'ancien écran si les deux pinces
+   entourent le même fil.
 
 Avec `OTA_MDP` rempli, les mises à jour suivantes se font par Wi-Fi, sans ressortir le boîtier.
+
+Pour remplacer un jour l'ancien programme : le copier d'abord avec
+`python -m esptool --port COM3 read_flash 0 0x400000 ancien-d1mini.bin`, donner un autre `DEVICE_ID`
+et mettre `ANCIEN_ENVOI` à 1.
 
 ### Message envoyé chaque seconde
 
@@ -551,7 +562,7 @@ Avec `OTA_MDP` rempli, les mises à jour suivantes se font par Wi-Fi, sans resso
 
 | Route | Contenu |
 | --- | --- |
-| `GET /api/courant` | `{"ok": true, "i": 12.34, "w": 2838, "age": 1, "capteur": "maison"}`. `ok` faux si la dernière mesure a plus de 10 s ; `w` estimé à 226 V |
+| `GET /api/courant?capteur=maison` | `{"ok": true, "i": 12.34, "w": 2838, "age": 1, "capteur": "maison"}`. `ok` faux si la dernière mesure a plus de 10 s, ou si le nom manque alors qu'il y a plusieurs pinces ; `w` estimé à 226 V |
 | `GET /api/courant/minutes?depuis=<unix>&jusqua=<unix>` | Moyenne et maximum par minute (24 h par défaut) |
 | `GET /api/courbe?capteur=maison&duree=300` | Mesures à la seconde, 1 h au plus, en mémoire seulement |
 | `GET /api/equipements` | Appareils, états, 50 derniers événements, étalonnage en cours |
@@ -561,7 +572,7 @@ Table SQLite `courant_minute` (`capteur`, `ts`, `i_moy`, `i_max`, `n`), écrite 
 
 ### Aiguille de l'ampèremètre vintage (servomoteur)
 
-`firmware/amperemetre_d1mini/` : un D1 mini lit `/api/courant` toutes les 2 s et place l'aiguille avec un
+`firmware/amperemetre_d1mini/` : un D1 mini lit `/api/courant?capteur=maison` toutes les 2 s et place l'aiguille avec un
 petit servomoteur. Le mécanisme d'origine n'est pas utilisé, il n'y a aucun 230 V dans ce montage.
 
 | Servomoteur | D1 mini |
