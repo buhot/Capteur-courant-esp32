@@ -553,7 +553,7 @@ moteur, chauffage) peut apparaître plusieurs fois : donner un nom à chaque par
 
 ### Installer la nouvelle pince
 
-La pince est **ajoutée**, avec son propre D1 mini : l'ancien D1 mini garde son programme et sa pince, rien n'y change.
+L'ancien D1 mini, qui écrivait dans `courants.php`, est démonté depuis le 27/12/2026 : tout passe par le collecteur.
 
 ```
  3,3 V ──[10 kΩ]──┬──[10 kΩ]── G        fil 1 de la pince ── point milieu
@@ -568,18 +568,14 @@ Montage, téléversement et essais se font sur table. La pose de la pince dans l
 1. IDE Arduino : carte « LOLIN(WEMOS) D1 R2 & mini », bibliothèques PubSubClient et LiquidCrystal_I2C.
 2. Copier `secrets.example.h` en `secrets.h`, le remplir (Wi-Fi, compte MQTT du boîtier ESP32) ; téléverser.
 3. Moniteur série à 115200 bauds : `etat`, puis `bruit` (pince hors de tout câble).
-4. Une fois posée : `cal 8.70` avec le courant réel, par exemple celui de l'ancien écran si les deux pinces
-   entourent le même fil.
+4. Une fois posée : `cal 8.70` avec le courant réel, lu sur une pince ampèremétrique, ou sur
+   l'écran du Linky (puissance apparente en VA divisée par la tension).
 
 Avec `OTA_MDP` rempli, les mises à jour suivantes se font par Wi-Fi, sans ressortir le boîtier.
 
-Pour remplacer un jour l'ancien programme : le copier d'abord avec
-`python -m esptool --port COM3 read_flash 0 0x400000 ancien-d1mini.bin`, donner un autre `DEVICE_ID`
-et mettre `ANCIEN_ENVOI` à 1.
-
 ### Message envoyé chaque seconde
 
-`{"fw":"0.2.0","boot":123,"seq":42,"i":8.702,"max":8.810,"ecr":0}` : `i` courant médian de la seconde,
+`{"fw":"0.2.1","boot":123,"seq":42,"i":8.702,"max":8.810,"ecr":0}` : `i` courant médian de la seconde,
 `max` plus forte fenêtre de 200 ms (pic de démarrage), `ecr` = 1 si la pince ou l'entrée sature.
 
 ### Courant total pour l'ampèremètre et les autres montages

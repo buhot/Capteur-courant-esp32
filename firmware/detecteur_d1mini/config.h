@@ -23,14 +23,5 @@
 #define PERIODE_ECH_US   700          // trop rapide, la lecture de A0 perturbe le Wi-Fi
 #define SEUIL_BRUIT      1.2f
 
-// Envoi vers la page PHP du Raspberry (base MySQL) de l'ancien programme.
-// 0 pour une pince AJOUTÉE : l'ancien D1 mini continue d'y écrire, les deux mesures se mélangeraient.
-// 1 seulement si ce programme remplace celui de l'ancien D1 mini.
-#define ANCIEN_ENVOI     0
-#define ANCIEN_HOTE      "192.168.1.13"
-#define ANCIEN_PORT      80
-#define ANCIEN_CHEMIN    "/courants.php/?courant1="
-#define ANCIEN_TOUTES_S  10
-
 #define MQTT_PORT        1883
 #define MQTT_PREFIXE     "capteur"
