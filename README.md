@@ -519,7 +519,7 @@ marches de courant, les compare aux signatures enregistrées et affiche chaque a
 « arrêté » ou « incertain » sur `http://<raspberry>:8080/app/appareils.html` (lien dans « Ma conso »).
 Pas de transfo : on compare des ampères, pas des watts.
 
-**État : testé seulement sur des mesures simulées.** Les seuils (0,4 A, 10 %) sont à régler sur de vraies mesures.
+**État : programmes compilés (cœur ESP8266 3.1.2) mais jamais essayés sur une carte ; reconnaissance testée seulement sur des mesures simulées.** Les seuils (0,4 A, 10 %) sont à régler sur de vraies mesures.
 
 ```
  pince ──> D1 mini ──MQTT capteur/maison/rapide──> collecteur ──> état des appareils, événements

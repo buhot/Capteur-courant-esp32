@@ -79,8 +79,8 @@ button, .saisie input, .actions input { font: inherit; border-radius: 10px; bord
 button { background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
 button.discret { background: none; color: var(--accent); border-color: var(--trait); font-weight: 500; }
 button.danger { color: var(--erreur); }
-button.pleine { width: 100%; background: none; border: 0; padding: 0; color: inherit; text-align: left; font-weight: inherit; align-items: center; margin: -9px 0; }
-main { grid-template-columns: minmax(0, 1fr); }
+button.pleine { width: 100%; background: none; border: 0; padding: 0; color: inherit; text-align: left; font-weight: inherit; align-items: center; margin: -6px 0 -9px; }
+main, .voies { grid-template-columns: minmax(0, 1fr); }
 .saisie { display: flex; gap: 8px; margin-top: 14px; }
 .saisie input, .actions input { flex: 1; min-width: 0; border-color: var(--trait); background: var(--surface); color: var(--texte); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
