@@ -160,6 +160,8 @@ Vérifier : `journalctl -u capteur-collecteur -f` et `curl http://localhost:8080
 
 Mettre à jour une installation existante (les données et `config.toml` sont gardés) :
 `git pull && cd collecteur && sudo ./deploiement/installer.sh`.
+Sans dépôt git sur le Raspberry : copier le dossier `collecteur/` depuis le PC (`scp -r`), puis y lancer
+`sudo bash deploiement/installer.sh`. Contrôler ensuite la version avec `curl http://localhost:8080/api/sante`.
 Sans le prototype : `python3 outils/simulateur.py -u capteur -p <mot de passe>`.
 
 ### Ménagement de la carte SD
