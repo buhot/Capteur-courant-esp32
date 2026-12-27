@@ -478,6 +478,11 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
 
 ## Journal des changements
 
+- **Collecteur 0.5.0 + appli « Mes appareils » 0.1 (27/12/2026)** : nouvelle appli installable sur `/appareils/` ;
+  les sauts de courant inconnus sont regroupés et proposés à l'identification (`nouveaux` dans `/api/equipements`,
+  `POST /api/nouveaux`) ; état d'un appareil corrigeable à la main. `/app/appareils.html` y renvoie.
+  Testé seulement sur une maison simulée.
+
 - **Logo de l'appli (21/12/2026)** : logo « Rubriques Domotique » à la place de l'éclair provisoire, dans toutes
   les tailles d'icône et en haut des pages du site et de l'appli ; manifeste demandé avec la session, pour être
   lisible derrière la connexion Cloudflare Access ; icône iPhone aussi sur la page du site ; cache de l'appli `ma-conso-v2`. Le collecteur, le service cloud et le firmware ne changent pas.
@@ -518,7 +523,7 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
 
 Une pince sur l'arrivée générale envoie le courant total chaque seconde. Chaque pince a son nom : les mesures ne sont jamais mélangées ni additionnées. Le collecteur repère les
 marches de courant, les compare aux signatures enregistrées et affiche chaque appareil « en marche »,
-« arrêté » ou « incertain » sur `http://<raspberry>:8080/app/appareils.html` (lien dans « Ma conso »).
+« arrêté » ou « incertain » dans l'appli « Mes appareils », `http://<raspberry>:8080/appareils/` (lien dans « Ma conso »).
 Pas de transfo : on compare des ampères, pas des watts.
 
 **État : programmes compilés (cœur ESP8266 3.1.2) mais jamais essayés sur une carte ; reconnaissance testée seulement sur des mesures simulées.** Les seuils (0,4 A, 10 %) sont à régler sur de vraies mesures.
@@ -528,6 +533,23 @@ Pas de transfo : on compare des ampères, pas des watts.
              └─ écran                                  ├─ base : courant total à la minute
                                                        └─ /api/courant ──> D1 mini de l'ampèremètre
 ```
+
+### L'appli « Mes appareils »
+
+Appli à part, avec sa propre icône, dans `collecteur/site/appareils/`. Sur l'iPhone : ouvrir
+`http://192.168.1.13:8080/appareils/` dans Safari, Partager, « Sur l'écran d'accueil ». En http, le mode hors
+ligne reste inactif (comme pour « Ma conso ») : l'appli a de toute façon besoin du Raspberry.
+
+| Bloc | Contenu |
+| --- | --- |
+| **Nouveaux, à identifier** | Sauts de courant inconnus regroupés par ressemblance : leur donner un nom, les rattacher à un appareil proche (30 % d'écart au plus) ou ne plus les proposer |
+| **En marche**, **À vérifier**, **Arrêtés** | État de chaque appareil ; un appui permet de corriger l'état, renommer, refaire l'étalonnage ou supprimer |
+| **Ajouter un appareil** | Étalonnage guidé en trois essais, plus précis qu'un nom donné après un seul démarrage |
+| **Démarrages et arrêts** | Historique, avec correction de l'appareil reconnu |
+
+Un nouvel appareil est proposé dès son premier démarrage. Vu une seule fois, il quitte la liste au bout d'une
+heure ; vu au moins deux fois, il y reste 30 jours. Un appareil qui consomme à plusieurs niveaux (lave-linge :
+moteur, chauffage) peut apparaître plusieurs fois : donner un nom à chaque partie, « Lave-linge chauffage ».
 
 ### Installer la nouvelle pince
 
@@ -568,6 +590,7 @@ et mettre `ANCIEN_ENVOI` à 1.
 | `GET /api/courant/minutes?depuis=<unix>&jusqua=<unix>` | Moyenne et maximum par minute (24 h par défaut) |
 | `GET /api/courbe?capteur=maison&duree=300` | Mesures à la seconde, 1 h au plus, en mémoire seulement |
 | `GET /api/equipements` | Appareils, états, 50 derniers événements, étalonnage en cours |
+| `POST /api/nouveaux` | `{"action": "nommer" / "rattacher" / "ignorer", "id": …}` : un groupe de sauts inconnus, désigné par un de ses événements |
 | `POST /api/equipements`, `/api/etalonnage`, `/api/evenements` | Réglages, étalonnage et corrections, utilisés par la page |
 
 Table SQLite `courant_minute` (`capteur`, `ts`, `i_moy`, `i_max`, `n`), écrite toutes les 5 minutes.

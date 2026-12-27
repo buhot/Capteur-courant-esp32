@@ -1,4 +1,4 @@
-/* Page « Mes appareils » : état marche/arrêt, étalonnage guidé, historique corrigeable.
+/* Appli « Mes appareils » : ce qui tourne, nouveaux appareils à nommer, étalonnage, historique.
    Tout le calcul est fait par le collecteur (detecteur.py) ; la page affiche et envoie les choix. */
 "use strict";
 
@@ -7,6 +7,7 @@ const $ = (id) => document.getElementById(id);
 const nf = (dec) => new Intl.NumberFormat("fr-FR", { minimumFractionDigits: dec, maximumFractionDigits: dec });
 const f1 = nf(1), f2 = nf(2);
 const ETATS = { marche: "En marche", arret: "Arrêté", pause: "En pause (cycle)", incertain: "Incertain" };
+const IDEES = ["Four", "Bouilloire", "Chauffe-eau", "Lave-linge", "Lave-vaisselle", "Sèche-linge", "Micro-ondes", "Radiateur"];
 
 let donnees = null, capteur = "", minuteur = null, ouvert = null;   // ouvert : ligne dépliée
 
@@ -40,6 +41,11 @@ function heure(ts) {
   return d.toDateString() === new Date().toDateString() ? h
     : `${d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} à ${h}`;
 }
+function duree(ts) {
+  const min = Math.max(0, Math.floor((donnees.maintenant - ts) / 60));
+  return min < 1 ? "à l'instant" : min < 60 ? `depuis ${min} min`
+    : min < 1440 ? `depuis ${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")}` : `depuis le ${heure(ts)}`;
+}
 const bouton = (texte, action, classe) => el("button", { type: "button", class: classe, onclick: action }, texte);
 
 // -- blocs ------------------------------------------------------------------
@@ -55,6 +61,7 @@ function afficherDirect() {
   st.className = `statut ${direct ? "ok" : "retard"}`;
   st.textContent = !c ? "Aucune mesure reçue du capteur" : direct ? "En direct"
     : `Capteur silencieux depuis ${c.age < 120 ? `${Math.round(c.age)} s` : `${Math.round(c.age / 60)} min`}`;
+  document.body.classList.toggle("perime", !direct);      // sans mesure, les états affichés datent
   $("courant").textContent = direct ? f1.format(c.i) : "–";
   $("ecretage").hidden = !(c && c.ecretage);
 }
@@ -62,7 +69,7 @@ function afficherDirect() {
 function afficherGuide() {
   const et = donnees.etalonnage;
   $("etalonnage").hidden = !et;
-  $("nouveau").hidden = !!et;
+  $("ajout").hidden = !!et;
   if (!et) return;
   const consigne = {
     attendre: "Attends que le courant soit stable. Ne démarre rien d'autre.",
@@ -89,7 +96,10 @@ function afficherGuide() {
 }
 
 function reglages(e) {
+  const poser = (etat) => () => agir("/api/equipements", { action: "etat", id: e.id, etat });
   return el("div", { class: "actions" },
+    e.etat === "marche" ? null : bouton("Il est en marche", poser("marche"), "discret"),
+    e.etat === "arret" || e.etat === "pause" ? null : bouton("Il est arrêté", poser("arret"), "discret"),
     bouton("Renommer", () => {
       const champ = el("input", { maxlength: 32, value: e.nom, "aria-label": "Nouveau nom" });
       $("reglages").replaceChildren(champ,
@@ -105,20 +115,65 @@ function reglages(e) {
     }, "discret danger"));
 }
 
+function basculer(cle) { return () => { ouvert = ouvert === cle ? null : cle; afficher(); }; }
+
+function ligneAppareil(e) {
+  const cle = `e${e.id}`;
+  return el("li", { class: "voie" },
+    el("button", { type: "button", class: "ligne pleine", "aria-expanded": String(ouvert === cle), onclick: basculer(cle) },
+      el("span", { class: `pastille etat-${e.etat}` }),
+      el("span", { class: "nom" }, e.nom),
+      el("span", { class: `etat texte-${e.etat}` }, ETATS[e.etat])),
+    el("div", { class: "sous" }, `${duree(e.depuis)} · ${f1.format(e.saut_on)} A`
+      + (e.semblables.length ? ` · ressemble à ${e.semblables.join(", ")}` : "")),
+    ouvert === cle ? el("div", { id: "reglages", class: "actions" }, reglages(e)) : null);
+}
+
 function afficherAppareils() {
   const liste = donnees.equipements.filter((e) => e.capteur === capteur);
-  $("appareils").replaceChildren(...(liste.length ? liste.map((e) => {
-    const cle = `e${e.id}`;
+  const marche = liste.filter((e) => e.etat === "marche" || e.etat === "pause");
+  const incertains = liste.filter((e) => e.etat === "incertain"), arretes = liste.filter((e) => e.etat === "arret");
+  $("t-marche").textContent = marche.length ? `En marche (${marche.length})` : "En marche";
+  $("en-marche").replaceChildren(...(marche.length ? marche.map(ligneAppareil)
+    : [el("li", { class: "sous" }, liste.length ? "Aucun appareil connu ne tourne en ce moment."
+      : "Aucun appareil enregistré pour l'instant.")]));
+  $("bloc-incertains").hidden = !incertains.length;
+  $("incertains").replaceChildren(...incertains.map(ligneAppareil));
+  $("bloc-arretes").hidden = !arretes.length;
+  $("t-arretes").textContent = `Arrêtés (${arretes.length})`;
+  $("arretes").replaceChildren(...arretes.map(ligneAppareil));
+}
+
+// -- nouveaux appareils : l'utilisateur leur donne un nom --------------------
+function formulaireNouveau(g) {
+  const pris = new Set(donnees.equipements.map((e) => e.nom.toLowerCase()));
+  const nommer = (nom) => agir("/api/nouveaux", { action: "nommer", id: g.id, nom });
+  const champ = el("input", { maxlength: 32, required: "", placeholder: "Son nom", "aria-label": "Nom du nouvel appareil", autocomplete: "off" });
+  const connus = donnees.equipements.filter((e) => g.proches.includes(e.id));
+  return el("div", {},
+    el("form", { class: "saisie", onsubmit: (e) => { e.preventDefault(); nommer(champ.value); } },
+      champ, el("button", { type: "submit" }, "Enregistrer")),
+    el("div", { class: "actions" }, ...IDEES.filter((n) => !pris.has(n.toLowerCase()))
+      .map((n) => bouton(n, () => { champ.value = n; champ.focus(); }, "discret"))),
+    connus.length ? el("div", { class: "actions" }, el("span", { class: "sous" }, "Ou c'est un appareil déjà connu :"),
+      ...connus.map((e) => bouton(e.nom, () => agir("/api/nouveaux", { action: "rattacher", id: g.id, equipement: e.id }), "discret"))) : null,
+    el("div", { class: "actions" },
+      bouton("Ne plus proposer", () => agir("/api/nouveaux", { action: "ignorer", id: g.id }), "discret danger")));
+}
+
+function afficherNouveaux() {
+  const liste = donnees.nouveaux.filter((g) => g.capteur === capteur);
+  $("bloc-nouveaux").hidden = !liste.length || !!donnees.etalonnage;
+  $("nouveaux").replaceChildren(...liste.map((g) => {
+    const cle = `n${g.id}`;
     return el("li", { class: "voie" },
-      el("button", { type: "button", class: "ligne pleine", "aria-expanded": ouvert === cle,
-        onclick: () => { ouvert = ouvert === cle ? null : cle; afficher(); } },
-        el("span", { class: `pastille etat-${e.etat}` }),
-        el("span", { class: "nom" }, e.nom),
-        el("span", { class: `etat texte-${e.etat}` }, ETATS[e.etat])),
-      el("div", { class: "sous" }, `depuis ${heure(e.depuis)} · ${f1.format(e.saut_on)} A`
-        + (e.semblables.length ? ` · ressemble à ${e.semblables.join(", ")}` : "")),
-      ouvert === cle ? el("div", { id: "reglages", class: "actions" }, reglages(e)) : null);
-  }) : [el("li", { class: "sous" }, "Aucun appareil pour l'instant. Donne un nom ci-dessous pour enregistrer le premier.")]));
+      el("button", { type: "button", class: "ligne pleine", "aria-expanded": String(ouvert === cle), onclick: basculer(cle) },
+        el("span", { class: `pastille etat-${g.marche ? "marche" : "arret"}` }),
+        el("span", { class: "nom" }, `Appareil de ${f1.format(g.saut_on)} A`),
+        el("span", { class: "etat plus" }, ouvert === cle ? "Fermer" : "Identifier")),
+      el("div", { class: "sous" }, `${g.marche ? "En marche" : "Arrêté"} · ${g.vus > 1 ? `vu ${g.vus} fois, la dernière :` : "vu une fois :"} ${heure(g.dernier)}`),
+      ouvert === cle ? formulaireNouveau(g) : null);
+  }));
 }
 
 function afficherEvenements() {
@@ -130,12 +185,11 @@ function afficherEvenements() {
       || (v.candidats.length ? `${v.candidats.map((c) => noms.get(c)).filter(Boolean).join(" ou ")} ?` : "Appareil inconnu");
     const choix = donnees.equipements.filter((e) => e.capteur === capteur && e.id !== v.equipement);
     return el("li", { class: "voie" },
-      el("button", { type: "button", class: "ligne pleine", "aria-expanded": ouvert === cle,
-        onclick: () => { ouvert = ouvert === cle ? null : cle; afficher(); } },
+      el("button", { type: "button", class: "ligne pleine", "aria-expanded": String(ouvert === cle), onclick: basculer(cle) },
         el("span", { class: "nom" }, titre),
         el("span", { class: "etat" }, v.saut > 0 ? "démarrage" : "arrêt")),
       el("div", { class: "sous" }, `${heure(v.ts)} · ${v.saut > 0 ? "+" : "−"}${f1.format(Math.abs(v.saut))} A`
-        + (v.statut === "corrige" ? " · corrigé par toi" : "")),
+        + (v.statut === "corrige" ? " · identifié par toi" : "")),
       ouvert === cle ? el("div", { class: "actions" },
         el("span", { class: "sous" }, choix.length ? "C'était en fait :" : "Aucun autre appareil enregistré."),
         ...choix.map((e) => bouton(e.nom, () => agir("/api/evenements", { id: v.id, equipement: e.id }), "discret"))) : null);
@@ -156,8 +210,14 @@ function afficher() {
   siChange("guide", donnees.etalonnage, afficherGuide);
   // ne pas effacer une saisie ou une confirmation en cours
   if (ouvert === null || !document.querySelector("#reglages input, [data-sur]")) {
-    siChange("appareils", donnees.equipements, afficherAppareils);
+    siChange("appareils", [donnees.equipements, Math.floor(donnees.maintenant / 60)], afficherAppareils);
   }
+  // un formulaire ouvert reste tel quel tant que l'utilisateur ne le ferme pas
+  const saisie = ouvert && ouvert[0] === "n" && document.querySelector("#nouveaux form");
+  if (!saisie || vus.saisie !== ouvert) {
+    siChange("nouveaux", [donnees.nouveaux, donnees.etalonnage, donnees.equipements.map((e) => e.nom)], afficherNouveaux);
+  }
+  vus.saisie = ouvert;
   siChange("evenements", [donnees.evenements, donnees.equipements.map((e) => [e.id, e.nom])], afficherEvenements);
 }
 
@@ -198,6 +258,7 @@ async function tour() {
   } catch (e) {
     $("statut").className = "statut hs";
     $("statut").textContent = "Hors ligne";
+    document.body.classList.add("perime");
     erreur("Collecteur injoignable. Hors de la maison, vérifie que le VPN est activé sur le téléphone.");
   }
 }
@@ -211,5 +272,7 @@ $("nouveau").addEventListener("submit", (e) => {
     if (donnees && donnees.etalonnage) { $("nom").value = ""; $("etalonnage").scrollIntoView({ block: "center" }); }
   });
 });
+// refusé par les navigateurs en http (réseau local) : l'appli marche alors sans mode hors ligne
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 document.addEventListener("visibilitychange", () => (document.hidden ? clearInterval(minuteur) : demarrer()));
 demarrer();

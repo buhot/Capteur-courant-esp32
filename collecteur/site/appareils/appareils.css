@@ -1,0 +1,10 @@
+/* Appli « Mes appareils » : complète ../app/app.css (couleurs, cartes, boutons). */
+.logo { border-radius: 10px; }
+.nouveau { border-color: var(--accent); }
+.nouveau h2 { color: var(--accent); }
+.nouveau .actions input { flex: 1 1 100%; }
+.plus { background: none; border: 0; padding: 0; color: var(--accent); }
+#arretes .nom { color: var(--texte-2); }
+#en-marche .nom { font-size: 18px; }
+/* capteur silencieux ou collecteur injoignable : états grisés, ce sont les derniers connus */
+.perime #en-marche, .perime #incertains, .perime #arretes, .perime #nouveaux { opacity: .5; }

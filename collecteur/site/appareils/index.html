@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mes appareils</title>
+<meta name="theme-color" content="#257de0">
+<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="icones/icone-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icones/icone-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mes appareils">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="../app/app.css">
+<link rel="stylesheet" href="appareils.css">
+</head>
+<body>
+<header class="barre">
+  <img class="logo" src="icones/icone-192.png" alt="" width="44" height="44">
+  <div class="titres">
+    <h1>Mes appareils</h1>
+    <p id="statut" class="statut" aria-live="polite">Connexion…</p>
+  </div>
+  <select id="capteur" aria-label="Pince" hidden></select>
+</header>
+
+<main>
+  <p id="erreur" class="erreur" role="alert" hidden></p>
+  <p id="ecretage" class="erreur" hidden>Le courant a dépassé le maximum de la pince dans les dernières 24 h.
+    Pendant ces moments, un appareil a pu être mal reconnu.</p>
+
+  <section class="carte" id="etalonnage" aria-labelledby="t-etalonnage" hidden>
+    <h2 id="t-etalonnage">Étalonnage</h2>
+    <div id="guide" aria-live="polite"></div>
+  </section>
+
+  <section class="carte nouveau" id="bloc-nouveaux" aria-labelledby="t-nouveaux" hidden>
+    <h2 id="t-nouveaux">Nouveaux, à identifier</h2>
+    <ul class="voies" id="nouveaux"></ul>
+  </section>
+
+  <section class="carte" aria-labelledby="t-marche">
+    <h2 id="t-marche">En marche</h2>
+    <ul class="voies" id="en-marche"></ul>
+  </section>
+
+  <section class="carte" id="bloc-incertains" aria-labelledby="t-incertains" hidden>
+    <h2 id="t-incertains">À vérifier</h2>
+    <ul class="voies" id="incertains"></ul>
+  </section>
+
+  <section class="carte" id="bloc-arretes" aria-labelledby="t-arretes">
+    <h2 id="t-arretes">Arrêtés</h2>
+    <ul class="voies" id="arretes"></ul>
+  </section>
+
+  <section class="carte" aria-labelledby="t-courant">
+    <h2 id="t-courant">Courant de la maison</h2>
+    <div class="grand"><span id="courant">–</span><small>A</small></div>
+    <div class="graph" id="courbe" role="img" aria-label="Courant des 5 dernières minutes"></div>
+  </section>
+
+  <section class="carte" id="ajout" aria-labelledby="t-ajout">
+    <h2 id="t-ajout">Ajouter un appareil</h2>
+    <p class="detail">Le plus simple : allume-le, il apparaît en haut de l'écran et tu lui donnes un nom.
+      Pour une reconnaissance plus précise, enregistre-le en trois essais :</p>
+    <form id="nouveau" class="saisie">
+      <input id="nom" maxlength="32" required placeholder="Nom de l'appareil" aria-label="Nom de l'appareil" autocomplete="off">
+      <button type="submit">Étalonner</button>
+    </form>
+  </section>
+
+  <section class="carte" aria-labelledby="t-historique">
+    <h2 id="t-historique">Démarrages et arrêts</h2>
+    <ul class="voies" id="evenements"></ul>
+  </section>
+
+  <p class="pied"><a href="../app/">Ouvrir Ma conso</a></p>
+</main>
+
+<script src="appareils.js"></script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Essayer « Mes appareils » sur un PC, sans capteur : maison SIMULÉE, une mesure par seconde.
 
-    python3 outils/demo_appareils.py      puis http://localhost:8080/app/appareils.html
+    python3 outils/demo_appareils.py      puis http://localhost:8080/appareils/
 
 Taper le nom d'un appareil (ou son début) pour l'allumer ou l'éteindre : bouilloire, four...
 """
