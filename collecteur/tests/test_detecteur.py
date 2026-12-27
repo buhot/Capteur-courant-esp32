@@ -156,6 +156,88 @@ class TestDetection(unittest.TestCase):
         self.assertGreaterEqual(bons / total, 0.8, f"{bons}/{total}")
 
 
+class TestNouveauxAppareils(unittest.TestCase):
+    def setUp(self):
+        self.b = Banc()
+        self.b.tourner(10)
+
+    def nouveaux(self):
+        return self.b.d.resume()["nouveaux"]
+
+    def test_regroupe_puis_nomme_et_reconnait(self):
+        for _ in range(3):
+            self.b.usage("Four"); self.b.usage("Micro-ondes")
+        self.assertEqual(sorted((round(g["saut_on"]), g["vus"], g["marche"]) for g in self.nouveaux()),
+                         [(5, 3, False), (11, 3, False)])
+        four = max(self.nouveaux(), key=lambda g: g["saut_on"])
+        self.b.d.agir_nouveau({"action": "nommer", "id": four["id"], "nom": "Four"})
+        self.assertEqual([round(g["saut_on"]) for g in self.nouveaux()], [5])
+        self.assertEqual(self.b.etats(), {"Four": "arret"})
+        self.b.m.allumer("Four"); self.b.tourner(10)
+        self.assertEqual((self.b.etats(), self.b.derniers()[0]["statut"]), ({"Four": "marche"}, "reconnu"))
+
+    def test_nommer_des_le_premier_demarrage(self):
+        self.b.m.allumer("Bouilloire"); self.b.tourner(10)
+        g, = self.nouveaux()
+        self.assertTrue(g["marche"])
+        self.b.d.agir_nouveau({"action": "nommer", "id": g["id"], "nom": "Bouilloire"})
+        self.assertEqual(self.b.etats(), {"Bouilloire": "marche"})
+        self.b.m.eteindre("Bouilloire"); self.b.tourner(10)
+        self.assertEqual(self.b.etats(), {"Bouilloire": "arret"})
+
+    def test_le_pic_separe_deux_groupes(self):
+        for _ in range(2):
+            self.b.usage("Radiateur"); self.b.usage("Pompe")
+        self.assertEqual([g["vus"] for g in self.nouveaux()], [2, 2])
+
+    def test_ignorer_reste_ignore(self):
+        self.b.usage("Four")
+        self.b.d.agir_nouveau({"action": "ignorer", "id": self.nouveaux()[0]["id"]})
+        self.b.usage("Four")
+        self.assertEqual(self.nouveaux(), [])
+
+    def test_vu_une_seule_fois_disparait_apres_une_heure(self):
+        self.b.usage("Four")
+        self.assertEqual(len(self.nouveaux()), 1)
+        self.b.t += 3700
+        self.assertEqual(self.nouveaux(), [])
+
+    def test_rattacher(self):
+        self.b.etalonner("Bouilloire")                           # 8,7 A
+        self.b.usage("Four")                                     # 10,6 A : proche, mais pas reconnu
+        g, = self.nouveaux()
+        self.assertEqual(g["proches"], [self.b.id("Bouilloire")])
+        self.b.d.agir_nouveau({"action": "rattacher", "id": g["id"], "equipement": self.b.id("Bouilloire")})
+        for nom in ("Four", "Bouilloire"):
+            self.b.m.allumer(nom); self.b.tourner(10)
+            self.assertEqual(self.b.etats(), {"Bouilloire": "marche"})
+            self.b.m.eteindre(nom); self.b.tourner(10)
+            self.assertEqual(self.b.etats(), {"Bouilloire": "arret"})
+        self.b.usage("Radiateur")                                # 4,3 A : trop différent
+        with self.assertRaises(ValueError):
+            self.b.d.agir_nouveau({"action": "rattacher", "id": self.nouveaux()[0]["id"],
+                                   "equipement": self.b.id("Bouilloire")})
+
+    def test_nomme_apres_une_coupure_reste_incertain(self):
+        self.b.m.allumer("Four"); self.b.tourner(10)
+        self.b.t += 60; self.b.tourner(5)
+        g, = self.nouveaux()
+        self.assertFalse(g["marche"])
+        self.b.d.agir_nouveau({"action": "nommer", "id": g["id"], "nom": "Four"})
+        self.assertEqual(self.b.etats(), {"Four": "incertain"})
+        self.b.d.agir_equipement({"action": "etat", "id": self.b.id("Four"), "etat": "marche"})
+        self.assertEqual(self.b.etats(), {"Four": "marche"})
+
+    def test_entrees_invalides(self):
+        self.b.usage("Four")
+        ident = self.nouveaux()[0]["id"]
+        for corps in ({"action": "nommer", "id": 999, "nom": "A"}, {"action": "nommer", "id": ident, "nom": " "},
+                      {"action": "rattacher", "id": ident, "equipement": 999}, {"action": "x", "id": ident}):
+            with self.assertRaises(ValueError):
+                self.b.d.agir_nouveau(corps)
+        self.assertEqual(len(self.nouveaux()), 1)
+
+
 class TestCourantTotal(unittest.TestCase):
     def test_base_et_dernier_courant(self):
         with tempfile.TemporaryDirectory() as dossier:

@@ -32,7 +32,7 @@ from zoneinfo import ZoneInfo
 
 from detecteur import Detecteur
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 # types que Python ne connaît pas toujours (appli smartphone, site/app/)
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -568,6 +568,7 @@ def fabriquer_handler(service: Service):
                 "/api/voies": service.api_renommer,
                 "/api/equipements": service.detecteur.agir_equipement,
                 "/api/etalonnage": service.detecteur.agir_etalonnage,
+                "/api/nouveaux": service.detecteur.agir_nouveau,
                 "/api/evenements": service.detecteur.corriger,
             }
             action = routes.get(urlparse(self.path).path)

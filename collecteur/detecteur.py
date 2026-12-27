@@ -37,6 +37,9 @@ ESSAIS = 3                  # essais demandés pendant l'étalonnage
 SILENCE_S = 10              # sans mesure depuis ce temps, le courant affiché n'est plus valable
 TENSION_NOMINALE = 226.0    # pas de tension mesurée : watts estimés (valeur de l'ancien programme)
 HISTORIQUE_S = 3600         # mesures gardées en mémoire pour la courbe
+NOUVEAUX_JOURS = 30         # sauts inconnus examinés pour proposer de nouveaux appareils
+NOUVEAUX_MAX = 500          # et jamais plus que ce nombre d'événements
+RATTACHER_MAX = 0.30        # écart relatif maximal pour rattacher un groupe à un appareil connu
 
 MARCHE, ARRET, INCERTAIN = "marche", "arret", "incertain"
 
@@ -58,7 +61,7 @@ CREATE TABLE IF NOT EXISTS evenements (
     saut       REAL NOT NULL,            -- positif : démarrage, négatif : arrêt
     pic        REAL NOT NULL,
     equipement INTEGER,                  -- vide si inconnu ou incertain
-    statut     TEXT NOT NULL,            -- reconnu | incertain | inconnu | corrige
+    statut     TEXT NOT NULL,            -- reconnu | incertain | inconnu | corrige | ignore
     candidats  TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS evenements_ts ON evenements (ts);
@@ -95,6 +98,7 @@ class Suivi:
         self.dernier_ts = 0.0
         self.boot = self.seq = None
         self.ecretage_ts = 0.0
+        self.continu_depuis = 0.0                           # début des mesures sans coupure
 
     def repartir(self) -> None:
         self.fenetre.clear()
@@ -190,6 +194,73 @@ def tolerance(reference: float, ecart: float) -> float:
     return max(TOLERANCE_MIN_A, TOLERANCE * reference, 2 * ecart)
 
 
+class Groupe:
+    """Démarrages et arrêts inconnus qui se ressemblent : sans doute un même appareil."""
+
+    def __init__(self, ev: dict):
+        self.capteur = ev["capteur"]
+        self.departs, self.arrets = [ev], []
+        self.dernier = ev
+        self.ignore = ev["statut"] == "ignore"
+
+    @staticmethod
+    def _moyenne(valeurs: list[float]) -> float:
+        return sum(valeurs) / len(valeurs)
+
+    @property
+    def saut_on(self) -> float:
+        return self._moyenne([e["saut"] for e in self.departs])
+
+    @property
+    def pic(self) -> float:
+        return self._moyenne([e["pic"] for e in self.departs])
+
+    @property
+    def tourne(self) -> bool:
+        return self.dernier["saut"] > 0
+
+    def ecart_avec(self, ev: dict) -> float | None:
+        """Distance entre l'événement et ce groupe, ou None s'ils ne se ressemblent pas."""
+        if ev["capteur"] != self.capteur:
+            return None
+        ecart = abs(abs(ev["saut"]) - self.saut_on)
+        if ecart > tolerance(self.saut_on, 0.0):
+            return None
+        if ev["saut"] > 0 and abs(ev["pic"] - self.pic) > max(1.0, 0.2 * self.pic):
+            return None                             # même marche mais démarrage différent (moteur)
+        return ecart
+
+    def ajouter(self, ev: dict) -> None:
+        (self.departs if ev["saut"] > 0 else self.arrets).append(ev)
+        self.dernier = ev
+        self.ignore = self.ignore or ev["statut"] == "ignore"
+
+    def evenements(self) -> list[int]:
+        return [e["id"] for e in self.departs + self.arrets]
+
+    def signature(self) -> dict:
+        on = self.saut_on
+        off = self._moyenne([-e["saut"] for e in self.arrets]) if self.arrets else on
+        # écart moyen et non maximal : un seul démarrage mal mesuré ne doit pas élargir la signature
+        ecart = self._moyenne([abs(e["saut"] - on) for e in self.departs]
+                              + [abs(-e["saut"] - off) for e in self.arrets])
+        return {"saut_on": on, "saut_off": off, "pic": self.pic, "ecart": ecart}
+
+
+def grouper(evenements: list[dict]) -> list[Groupe]:
+    """Range des événements inconnus (du plus ancien au plus récent) par ressemblance."""
+    groupes: list[Groupe] = []
+    for ev in evenements:
+        demarre = ev["saut"] > 0
+        proches = [(g.tourne == demarre, ecart, n) for n, g in enumerate(groupes)
+                   if (ecart := g.ecart_avec(ev)) is not None]
+        if proches:                                 # d'abord un groupe dont c'est le tour
+            groupes[min(proches)[2]].ajouter(ev)
+        elif demarre:                               # un arrêt seul ne suffit pas à décrire un appareil
+            groupes.append(Groupe(ev))
+    return groupes
+
+
 class Detecteur:
     def __init__(self, base: str, horloge: Callable[[], float] = time.time):
         self.horloge = horloge
@@ -206,6 +277,7 @@ class Detecteur:
         self.equipements: dict[int, dict] = {}
         # au démarrage on ne sait pas ce qui tourne : « incertain » jusqu'au premier indice
         self.etats: dict[int, tuple[str, float]] = {}
+        self._groupes: list[Groupe] | None = None        # calculés à la demande
         self._charger()
 
     def _charger(self) -> None:
@@ -237,6 +309,9 @@ class Detecteur:
                 suivi.repartir()
                 for ident in self._du_capteur(capteur):
                     self._poser(ident, INCERTAIN, ts)
+                suivi.continu_depuis = ts
+            elif not suivi.dernier_ts:
+                suivi.continu_depuis = ts
             suivi.boot, suivi.seq = boot, seq
             if msg.get("ecr"):
                 suivi.ecretage_ts = ts
@@ -294,6 +369,7 @@ class Detecteur:
             self.cx.execute(
                 "INSERT INTO evenements (ts, capteur, saut, pic, equipement, statut, candidats) VALUES (?,?,?,?,?,?,?)",
                 (int(s.ts), capteur, s.delta, s.pic, trouve, statut, json.dumps(proches)))
+        self._groupes = None
 
     def _departager_par_pic(self, idents: list[int], pic: float) -> list[int]:
         """Même marche mais pics de démarrage bien différents : le pic tranche."""
@@ -315,9 +391,7 @@ class Detecteur:
                     equipement = int(equipement)
                     nom = self._existant(equipement)["nom"]
                 else:
-                    nom = _nom(corps.get("nom"))
-                    if any(e["nom"].lower() == nom.lower() for e in self.equipements.values()):
-                        raise ValueError("un appareil porte déjà ce nom")
+                    nom = self._nom_libre(corps.get("nom"))
                 self.etalonnage = Etalonnage(capteur, nom, equipement)
             elif action == "annuler":
                 self.etalonnage = None
@@ -355,6 +429,10 @@ class Detecteur:
                     if not 0 <= minutes <= 240:
                         raise ValueError("durée de pause invalide")
                     self.cx.execute("UPDATE equipements SET cycle_min=? WHERE id=?", (minutes, ident))
+                elif action == "etat":
+                    if corps.get("etat") not in (MARCHE, ARRET):
+                        raise ValueError("état invalide")
+                    self._poser(ident, corps["etat"], self.horloge())
                 elif action == "supprimer":
                     self.cx.execute("DELETE FROM equipements WHERE id=?", (ident,))
                     self.cx.execute("""UPDATE evenements SET equipement=NULL, statut='inconnu'
@@ -362,7 +440,85 @@ class Detecteur:
                 else:
                     raise ValueError("action inconnue")
             self._charger()
+            self._groupes = None
         return self.resume()
+
+    # -- nouveaux appareils --------------------------------------------------------
+    def _nouveaux(self) -> list[Groupe]:
+        if self._groupes is None:
+            lignes = self.cx.execute(
+                """SELECT * FROM evenements WHERE equipement IS NULL AND statut IN ('inconnu', 'ignore')
+                   AND ts >= ? ORDER BY id DESC LIMIT ?""",
+                (int(self.horloge() - NOUVEAUX_JOURS * 86400), NOUVEAUX_MAX)).fetchall()
+            self._groupes = grouper([dict(r) for r in reversed(lignes)])
+        return self._groupes
+
+    def agir_nouveau(self, corps: dict) -> dict:
+        """L'utilisateur nomme un groupe de sauts inconnus, le rattache à un appareil ou l'ignore.
+
+        Le groupe est désigné par un de ses événements : il a pu grandir depuis l'affichage.
+        """
+        action, ident_ev = corps.get("action"), int(corps["id"])
+        with self.verrou:
+            groupe = next((g for g in self._nouveaux() if ident_ev in g.evenements()), None)
+            if groupe is None:
+                raise ValueError("ce nouvel appareil n'est plus dans la liste")
+            g = groupe.signature()
+            ident = None
+            if action == "nommer":
+                nom = self._nom_libre(corps.get("nom"))
+                with self.cx:
+                    ident = self.cx.execute(
+                        """INSERT INTO equipements (capteur, nom, saut_on, saut_off, pic, ecart)
+                           VALUES (?,?,?,?,?,?)""",
+                        (groupe.capteur, nom, g["saut_on"], g["saut_off"], g["pic"], g["ecart"])).lastrowid
+                    self._attribuer(groupe, ident)
+            elif action == "rattacher":
+                ident = int(corps["equipement"])
+                e = self._existant(ident)
+                if e["capteur"] != groupe.capteur:
+                    raise ValueError("cet appareil est suivi par une autre pince")
+                if abs(g["saut_on"] - e["saut_on"]) > RATTACHER_MAX * e["saut_on"]:
+                    raise ValueError(f"le courant est trop différent de « {e['nom']} », donne-lui un nom à part")
+                # signature au milieu des deux, assez large pour les reconnaître toutes les deux
+                ecart = max(e["ecart"], g["ecart"], abs(g["saut_on"] - e["saut_on"]) / 2,
+                            abs(g["saut_off"] - e["saut_off"]) / 2)
+                with self.cx:
+                    self.cx.execute(
+                        "UPDATE equipements SET saut_on=?, saut_off=?, pic=?, ecart=? WHERE id=?",
+                        (*((e[c] + g[c]) / 2 for c in ("saut_on", "saut_off", "pic")), ecart, ident))
+                    self._attribuer(groupe, ident)
+            elif action == "ignorer":
+                with self.cx:
+                    self.cx.executemany("UPDATE evenements SET statut='ignore' WHERE id=?",
+                                        [(i,) for i in groupe.evenements()])
+            else:
+                raise ValueError("action inconnue")
+            self._groupes = None
+            self._charger()
+            if ident is not None:
+                self._etat_du_dernier(ident, groupe)
+        return self.resume()
+
+    def _attribuer(self, groupe: Groupe, ident: int) -> None:
+        self.cx.executemany("UPDATE evenements SET equipement=?, statut='corrige' WHERE id=?",
+                            [(ident, i) for i in groupe.evenements()])
+
+    def _etat_du_dernier(self, ident: int, groupe: Groupe) -> None:
+        """État d'après le dernier événement connu, sauf si une coupure a pu en cacher d'autres."""
+        r = self.cx.execute("SELECT saut, ts FROM evenements WHERE equipement=? ORDER BY id DESC LIMIT 1",
+                            (ident,)).fetchone()
+        suivi = self.suivis.get(groupe.capteur)
+        if suivi is None or r["ts"] < int(suivi.continu_depuis):
+            self.etats[ident] = (INCERTAIN, self.horloge())
+        else:
+            self.etats[ident] = (MARCHE if r["saut"] > 0 else ARRET, r["ts"])
+
+    def _nom_libre(self, valeur) -> str:
+        nom = _nom(valeur)
+        if any(e["nom"].lower() == nom.lower() for e in self.equipements.values()):
+            raise ValueError("un appareil porte déjà ce nom")
+        return nom
 
     def corriger(self, corps: dict) -> dict:
         """L'utilisateur dit quel appareil était vraiment derrière un événement."""
@@ -375,6 +531,7 @@ class Detecteur:
             touches = {ident, *json.loads(ev["candidats"])} | ({ev["equipement"]} - {None})
             with self.cx:
                 self.cx.execute("UPDATE evenements SET equipement=?, statut='corrige' WHERE id=?", (ident, ident_ev))
+            self._groupes = None
             for autre in touches & set(self.equipements):
                 plus_recent = self.cx.execute(
                     "SELECT 1 FROM evenements WHERE equipement=? AND id>? LIMIT 1", (autre, ident_ev)).fetchone()
@@ -448,6 +605,7 @@ class Detecteur:
         with self.verrou, self.cx:
             self.cx.execute("DELETE FROM evenements WHERE ts < ?", limite)
             self.cx.execute("DELETE FROM courant_minute WHERE ts < ?", limite)
+            self._groupes = None                        # les plus vieux sauts sortent aussi de la liste
 
     # -- réponses de l'API -------------------------------------------------------
     def resume(self) -> dict:
@@ -468,7 +626,23 @@ class Detecteur:
             for r in self.cx.execute("SELECT * FROM evenements ORDER BY id DESC LIMIT 50"):
                 evenements.append({**dict(r), "candidats": json.loads(r["candidats"])})
             return {"maintenant": maintenant, "capteurs": capteurs, "equipements": equipements,
-                    "evenements": evenements, "etalonnage": self._resume_etalonnage()}
+                    "evenements": evenements, "etalonnage": self._resume_etalonnage(),
+                    "nouveaux": self._resume_nouveaux(maintenant)}
+
+    def _resume_nouveaux(self, maintenant: float) -> list[dict]:
+        """Groupes à proposer : vus au moins deux fois, ou une seule fois dans la dernière heure."""
+        res = []
+        for g in self._nouveaux():
+            if g.ignore or (len(g.departs) < 2 and maintenant - g.dernier["ts"] > 3600):
+                continue
+            suivi = self.suivis.get(g.capteur)
+            res.append({"id": g.departs[-1]["id"], "capteur": g.capteur, "saut_on": g.saut_on, "pic": g.pic,
+                        "vus": len(g.departs), "dernier": g.departs[-1]["ts"],
+                        "marche": g.tourne and suivi is not None and g.dernier["ts"] >= int(suivi.continu_depuis),
+                        "proches": [i for i in self._du_capteur(g.capteur)
+                                    if abs(self.equipements[i]["saut_on"] - g.saut_on)
+                                    <= RATTACHER_MAX * self.equipements[i]["saut_on"]]})
+        return sorted(res, key=lambda g: (not g["marche"], -g["dernier"]))[:10]
 
     def _a_tourne(self, ident: int) -> bool:
         return self.cx.execute("SELECT 1 FROM evenements WHERE equipement=? LIMIT 1", (ident,)).fetchone() is not None
