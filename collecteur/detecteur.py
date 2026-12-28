@@ -31,6 +31,7 @@ SEUIL_SAUT_A = 0.4          # plus petite marche prise en compte (environ 90 W)
 TOLERANCE = 0.10            # écart relatif accepté avec la signature
 TOLERANCE_MIN_A = 0.25      # et jamais moins que cette valeur
 TOLERANCE_MAX = 0.20        # ni plus que cet écart relatif, même si les essais étaient irréguliers
+ETAGE_MIN = 0.15            # arrêt plus grand que le démarrage de cette part : appareil à étapes
 ECART_ESSAIS_MAX = 0.15     # au-delà, les essais d'étalonnage ne décrivent pas un seul démarrage
 AMBIGU = 0.35               # deux candidats plus proches que cela : « incertain »
 FENETRE = 3                 # nombre de mesures pour juger que le courant est stable
@@ -163,6 +164,8 @@ class Etalonnage:
         self.capteur, self.nom, self.equipement = capteur, nom, equipement
         self.essais: list[dict] = []
         self.en_cours: Saut | None = None
+        self.montee: Saut | None = None             # plus grande montée de l'essai en cours
+        self.baisse = 0.0                           # et plus grande baisse (A)
         self.message = ""
 
     @property
@@ -175,20 +178,26 @@ class Etalonnage:
         if self.en_cours is None:
             if s.delta > 0:
                 self.en_cours, self.message = s, ""
+                self.montee, self.baisse = s, 0.0
             else:
                 self.message = "Un autre appareil vient de s'arrêter. Attends que ce soit calme."
             return
         depart = self.en_cours
-        if s.apres > depart.avant + 0.3 * depart.delta:
+        # un appareil peut démarrer ou s'arrêter par étapes (moteur, puis chauffage) :
+        # la plus grande marche, dans chaque sens, est la plus facile à reconnaître
+        if s.delta > self.montee.delta:
+            self.montee = s
+        self.baisse = max(self.baisse, -s.delta)
+        if s.apres > depart.avant + max(TOLERANCE_MIN_A, 0.3 * depart.delta):
             return                                  # étape intermédiaire, l'appareil tourne encore
         self.en_cours = None
-        on, off = depart.delta, -s.delta
+        on, off = self.montee.delta, self.baisse
         retour = abs(s.apres - depart.avant)
         if retour > max(TOLERANCE_MIN_A * 2, 0.15 * on):
             self.message = "Essai refusé : un autre appareil a changé en même temps. Recommence."
             return
         self.message = ""
-        self.essais.append({"on": on, "off": off, "pic": depart.pic})
+        self.essais.append({"on": on, "off": off, "pic": self.montee.pic})
 
     def signature(self) -> dict:
         def moyenne(cle):
@@ -213,6 +222,12 @@ def tolerance(reference: float, ecart: float) -> float:
 
 def essais_reguliers(signature: dict) -> bool:
     return signature["ecart"] <= max(TOLERANCE_MIN_A, ECART_ESSAIS_MAX * signature["saut_on"])
+
+
+def etage(e: dict) -> float:
+    """Courant ajouté après le démarrage par un appareil à étapes (sèche-linge), sinon 0."""
+    ajout = e["saut_off"] - e["saut_on"]
+    return ajout if ajout > max(2 * TOLERANCE_MIN_A, ETAGE_MIN * e["saut_on"]) else 0.0
 
 
 class Groupe:
@@ -380,6 +395,8 @@ class Detecteur:
     # -- reconnaissance ------------------------------------------------------
     def _identifier(self, capteur: str, s: Saut) -> None:
         demarre = s.delta > 0
+        if demarre and self._etape_suivante(capteur, s):
+            return
         notes = self._notes_depart(capteur, s) if demarre else self._notes_arret(capteur, s)
         proches = [ident for note, ident in notes if note - notes[0][0] < AMBIGU]
         if demarre and len(proches) > 1:
@@ -411,13 +428,46 @@ class Detecteur:
                 for ident in proches:
                     self._poser(ident, INCERTAIN, s.ts)
 
+    def _etape_suivante(self, capteur: str, s: Saut) -> bool:
+        """Deuxième étape d'un appareil qui tourne déjà : ce n'est pas un nouvel appareil."""
+        for ident in self._du_capteur(capteur):
+            e = self.equipements[ident]
+            ajout = etage(e)
+            if not ajout or s.delta < ajout / 2:
+                continue
+            doute = next((d for d in self.doutes if ident in d.avant), None)
+            if self.etats[ident][0] == MARCHE:
+                depart = self.departs.get(ident)
+            else:
+                depart = doute.delta if doute else None
+            if depart is None or abs(depart - e["saut_on"]) > abs(depart - e["saut_off"]):
+                continue                                        # départ pas vu, ou étapes déjà réunies
+            if abs(depart + s.delta - e["saut_off"]) > tolerance(e["saut_off"], e["ecart"]):
+                continue
+            if doute:
+                self._trancher(doute, ident)                    # cette étape le désigne
+            self.departs[ident] = depart + s.delta              # une seule fois par démarrage
+            with self.cx:
+                self.cx.execute(
+                    "INSERT INTO evenements (ts, capteur, saut, pic, equipement, statut) VALUES (?,?,?,?,?,'reconnu')",
+                    (int(s.ts), capteur, s.delta, s.pic, ident))
+            return True
+        return False
+
+    @staticmethod
+    def _note_on(e: dict, delta: float) -> float:
+        note = abs(delta - e["saut_on"]) / tolerance(e["saut_on"], e["ecart"])
+        if etage(e):                                            # étapes très rapprochées : possible, mais plus rare
+            note = min(note, AMBIGU + abs(delta - e["saut_off"]) / tolerance(e["saut_off"], e["ecart"]))
+        return note
+
     def _notes_depart(self, capteur: str, s: Saut) -> list[tuple[float, int]]:
         """Écart entre la marche et chaque appareil possible (1 = limite acceptée), du plus petit au plus grand."""
         notes = []
         for ident in self._du_capteur(capteur):
             e = self.equipements[ident]
             if self.etats[ident][0] != MARCHE:
-                note = abs(s.delta - e["saut_on"]) / tolerance(e["saut_on"], e["ecart"])
+                note = self._note_on(e, s.delta)
                 if note <= 1:
                     notes.append((note, ident))
         return sorted(notes)
@@ -435,7 +485,7 @@ class Detecteur:
             doute = self._doute_de(ident, -s.delta)
             depart = doute.delta if doute else self.departs.get(ident)
             note_on = (note if depart is None                # démarrage pas vu : ni pour, ni contre
-                       else abs(depart - e["saut_on"]) / tolerance(e["saut_on"], e["ecart"]))
+                       else self._note_on(e, depart))
             notes.append((math.hypot(note, note_on), ident))
         return sorted(notes)
 

@@ -255,6 +255,30 @@ class TestDemarragesEnDoute(unittest.TestCase):
         self.assertNotIn("Sèche-linge", self.etats())
         self.d.agir_etalonnage({"action": "demarrer", "capteur": "maison", "nom": "Sèche-linge"})   # on peut refaire
 
+    def test_appareil_a_etapes(self):
+        """Sèche-linge : petit moteur, puis chauffage en deux temps. Rien ne doit aller au cuiseur à riz."""
+        self.d.agir_etalonnage({"action": "demarrer", "capteur": "maison", "nom": "Sèche-linge"})
+        for _ in range(3):
+            for i in (2.6, 10.8, 12.9, 2.0):
+                self.niveau(i)
+        self.d.agir_etalonnage({"action": "enregistrer"})
+        ident = max(self.d.equipements)
+        self.assertAlmostEqual(self.d.equipements[ident]["saut_on"], 8.2, delta=0.1)
+        self.assertAlmostEqual(self.d.equipements[ident]["saut_off"], 10.9, delta=0.1)
+        with self.d.cx:
+            self.d.cx.execute("INSERT INTO equipements (capteur, nom, saut_on, saut_off, pic, ecart) "
+                              "VALUES ('maison', 'Cuiseur à riz', 2.1, 2.0, 2.1, 0.05)")
+        self.d._charger()
+        self.d.agir_equipement({"action": "etat", "id": max(self.d.equipements), "etat": "arret"})
+        for i in (10.2, 12.3):
+            self.niveau(i)
+        etats = self.etats()
+        self.assertEqual((etats["Sèche-linge"], etats["Cuiseur à riz"]), ("marche", "arret"))
+        self.niveau(14.4)                                       # le même saut une seconde fois : le cuiseur
+        self.assertEqual(self.etats()["Cuiseur à riz"], "marche")
+        self.niveau(3.6)                                        # -10,8 : le sèche-linge entier
+        self.assertEqual(self.etats()["Sèche-linge"], "arret")
+
     def test_vieille_signature_trop_large_bornee(self):
         with self.d.cx:                                         # enregistrée avant ce contrôle
             self.d.cx.execute("INSERT INTO equipements (capteur, nom, saut_on, saut_off, pic, ecart) "
