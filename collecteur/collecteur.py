@@ -5,8 +5,9 @@
 - Garde en mémoire vive les dernières mesures (toutes les 10 s) et les agrège à la minute.
 - N'écrit sur la carte SD que par lots (toutes les 5 min par défaut), dans une base SQLite.
 - Tient un cumul d'énergie par jour, séparé heures pleines / heures creuses.
-- Expose une petite API HTTP (JSON) et le site d'analyse (dossier site/). Seule écriture
-  possible par l'API : renommer une voie.
+- Expose une petite API HTTP (JSON) et le site d'analyse (dossier site/).
+- Reconnaît les appareils à partir du courant total envoyé chaque seconde sur
+  capteur/<id>/rapide (voir detecteur.py).
 
 Dépendance unique : paho-mqtt (>= 2.0). Python 3.11 ou plus (tomllib).
 """
@@ -29,7 +30,9 @@ from typing import Callable
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
-VERSION = "0.3.0"
+from detecteur import Detecteur
+
+VERSION = "0.5.7"
 
 # types que Python ne connaît pas toujours (appli smartphone, site/app/)
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -350,12 +353,28 @@ class Service:
         self.tarif = Tarif(cfg["tarif"]["fuseau"], cfg["tarif"]["heures_creuses"])
         self.agregateur = Agregateur(self.tarif, horloge)
         self.stockage = Stockage(cfg["stockage"]["base"], self.tarif)
+        self.detecteur = Detecteur(cfg["stockage"]["base"], horloge)
+        self.dernier_menage_detecteur = 0.0
         self.demarre_a = horloge()
         self.derniere_ecriture = 0.0
         self.verrou_ecriture = threading.Lock()
 
+    def recevoir(self, sujet: str, charge: bytes) -> None:
+        morceaux = sujet.split("/")
+        if len(morceaux) == 3 and morceaux[2] == "rapide":
+            self.detecteur.traiter(morceaux[1], charge)
+        else:
+            self.agregateur.traiter(sujet, charge)
+
     def vider(self, tout: bool = False) -> int:
         with self.verrou_ecriture:
+            try:
+                self.detecteur.vider(tout)
+                if self.horloge() - self.dernier_menage_detecteur > 86400:
+                    self.detecteur.menage(self.cfg["stockage"]["conservation_minutes_jours"])
+                    self.dernier_menage_detecteur = self.horloge()
+            except sqlite3.Error:
+                log.exception("écriture du courant total impossible, nouvel essai au prochain cycle")
             lignes = self.agregateur.extraire(tout=tout)
             try:
                 self.stockage.ecrire(lignes, dict(self.agregateur.noms))
@@ -482,6 +501,18 @@ class Service:
             lignes.append(h)
         return {"jour": jour, "debut": debut, "fin": fin, "heures": lignes}
 
+    def api_courant(self, q: dict) -> dict:
+        return self.detecteur.courant(q.get("capteur", [None])[0])
+
+    def api_courant_minutes(self, q: dict) -> dict:
+        maintenant = self.horloge()
+        return self.detecteur.courant_minutes(q.get("capteur", [None])[0],
+                                              int(q.get("depuis", [maintenant - 86400])[0]),
+                                              int(q.get("jusqua", [maintenant + 60])[0]))
+
+    def api_courbe(self, q: dict) -> dict:
+        return self.detecteur.courbe(q.get("capteur", [""])[0], int(q.get("duree", [300])[0]))
+
     def api_tarif(self) -> dict:
         t = self.cfg["tarif"]
         return {"fuseau": t["fuseau"], "heures_creuses": t["heures_creuses"],
@@ -515,6 +546,10 @@ def fabriquer_handler(service: Service):
                 "/api/heures": lambda: service.api_heures(q),
                 "/api/tarif": lambda: service.api_tarif(),
                 "/api/voies": lambda: service.api_voies(),
+                "/api/courant": lambda: service.api_courant(q),
+                "/api/courant/minutes": lambda: service.api_courant_minutes(q),
+                "/api/courbe": lambda: service.api_courbe(q),
+                "/api/equipements": lambda: service.detecteur.resume(),
             }
             if not url.path.startswith("/api/"):
                 self._fichier(url.path)
@@ -528,8 +563,16 @@ def fabriquer_handler(service: Service):
                 self._repondre(400, {"erreur": str(e)})
 
         def do_POST(self):  # noqa: N802
-            """Seule écriture possible : renommer une voie (POST /api/voies, JSON)."""
-            if urlparse(self.path).path != "/api/voies":
+            """Écritures possibles : noms des voies, équipements, étalonnage, corrections (JSON)."""
+            routes = {
+                "/api/voies": service.api_renommer,
+                "/api/equipements": service.detecteur.agir_equipement,
+                "/api/etalonnage": service.detecteur.agir_etalonnage,
+                "/api/nouveaux": service.detecteur.agir_nouveau,
+                "/api/evenements": service.detecteur.corriger,
+            }
+            action = routes.get(urlparse(self.path).path)
+            if action is None:
                 self._repondre(404, {"erreur": "inconnu"})
                 return
             # exiger du JSON : une page web d'un autre site ne peut pas l'envoyer sans
@@ -542,7 +585,7 @@ def fabriquer_handler(service: Service):
                 if taille > 4096:
                     raise ValueError("requête trop grosse")
                 corps = json.loads(self.rfile.read(taille) or b"{}")
-                self._repondre(200, service.api_renommer(corps))
+                self._repondre(200, action(corps))
             except (ValueError, KeyError, TypeError, sqlite3.Error) as e:
                 self._repondre(400, {"erreur": str(e)})
 
@@ -602,12 +645,13 @@ def demarrer_mqtt(cfg: dict, service: Service):
     def on_connect(cl, _ud, _flags, rc, _props):
         if rc == 0:
             log.info("connecté au broker MQTT")
-            cl.subscribe([(f"{prefixe}/+/mesures", 0), (f"{prefixe}/+/etat", 0)])
+            cl.subscribe([(f"{prefixe}/+/mesures", 0), (f"{prefixe}/+/etat", 0),
+                          (f"{prefixe}/+/rapide", 0)])
         else:
             log.error("connexion MQTT refusée : %s", rc)
 
     def on_message(_cl, _ud, msg):
-        service.agregateur.traiter(msg.topic, msg.payload)
+        service.recevoir(msg.topic, msg.payload)
 
     client.on_connect = on_connect
     client.on_message = on_message

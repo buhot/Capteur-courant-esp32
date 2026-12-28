@@ -191,6 +191,8 @@ async function demarrer() {
   });
   document.addEventListener("visibilitychange", () => (document.hidden ? arreterMinuteurs() : demarrerMinuteurs()));
   try { etat.tarif = await api("/api/tarif"); } catch (e) { erreur(e); }
+  // lien affiché seulement si le collecteur sait reconnaître les appareils (pas la version cloud)
+  api("/api/equipements").then(() => { $("lien-appareils").hidden = false; }).catch(() => {});
   demarrerMinuteurs();
   // Le service worker (appli hors ligne, installation complète) n'existe qu'en HTTPS ou sur localhost :
   // en HTTP par le VPN, le navigateur ne le propose pas et l'appli marche quand même.

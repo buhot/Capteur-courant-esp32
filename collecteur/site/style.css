@@ -8,7 +8,7 @@
   --grille: #ececec;
   --bande-hc: #eef1f5;
   --accent: #257de0;
-  --erreur: #b3261e;
+  --erreur: #b3261e; --ok: #008a17; --alerte: #c25e00;
   /* couleurs des voies : ordre fixe (palette validée daltonisme), voie n -> --voie-n */
   --voie-1: #257de0; --voie-2: #f47230; --voie-3: #00b894; --voie-4: #f2a600;
   --voie-5: #ee7fac; --voie-6: #008a17; --voie-7: #6a4ce2; --voie-8: #ec4647;
@@ -24,7 +24,7 @@
     --grille: #2a2a2a;
     --bande-hc: #23262b;
     --accent: #338ced;
-    --erreur: #f2b8b5;
+    --erreur: #f2b8b5; --ok: #0aac23; --alerte: #e98a2c;
     --voie-1: #338ced; --voie-2: #e76624; --voie-3: #00a888; --voie-4: #d28e05;
     --voie-5: #e24d8b; --voie-6: #0aac23; --voie-7: #9887ef; --voie-8: #eb6263;
   }
@@ -108,6 +108,16 @@ tfoot td { font-weight: 600; border-bottom: 0; }
 .infobulle .ib-titre { font-weight: 600; margin-bottom: 4px; }
 .infobulle .ib-ligne { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
 .infobulle .ib-ligne span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+
+/* voyant d'un appareil enregistré : vert = en marche, cercle vide = arrêté, orange = pas sûr, bleu = pause */
+.voyant { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--texte-2); flex: none; align-self: center; }
+.voyant.v-marche { background: var(--ok); border-color: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
+.voyant.v-incertain { background: var(--alerte); border-color: var(--alerte); }
+.voyant.v-pause { background: var(--accent); border-color: var(--accent); }
+.voyants { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px 24px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.voyants li { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.voyants .nom { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.voyants .etat { color: var(--texte-2); font-size: 14px; }
 
 .etat-boitier { margin-bottom: 12px; color: var(--texte-2); font-size: 14px; }
 .etat-boitier strong { color: var(--texte); }

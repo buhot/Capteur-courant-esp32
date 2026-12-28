@@ -72,3 +72,24 @@ h2 { font-size: 14px; font-weight: 600; color: var(--texte-2); margin: 0 0 8px; 
 
 .pied { text-align: center; font-size: 14px; margin: 4px 0 16px; }
 a { color: var(--accent); }
+
+/* page « Mes appareils » */
+[hidden] { display: none !important; }
+.retour { font-size: 32px; line-height: 1; padding: 0 8px; text-decoration: none; }
+button, .saisie input, .actions input { font: inherit; border-radius: 10px; border: 1px solid var(--accent); padding: 10px 14px; min-height: 44px; }
+button { background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
+button.discret { background: none; color: var(--accent); border-color: var(--trait); font-weight: 500; }
+button.danger { color: var(--erreur); }
+button.pleine { width: 100%; background: none; border: 0; padding: 0; color: inherit; text-align: left; font-weight: inherit; align-items: center; margin: -6px 0 -9px; }
+main, .voies { grid-template-columns: minmax(0, 1fr); }
+.saisie { display: flex; gap: 8px; margin-top: 14px; }
+.saisie input, .actions input { flex: 1; min-width: 0; border-color: var(--trait); background: var(--surface); color: var(--texte); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+.etat { font-size: 14px; font-weight: 600; color: var(--texte-2); }
+.texte-marche { color: var(--ok); } .texte-incertain { color: var(--alerte); }
+.etat-marche { background: var(--ok); } .etat-pause { background: var(--accent); }
+.etat-incertain { background: var(--alerte); } .etat-arret { background: var(--trait); }
+.consigne { font-size: 18px; font-weight: 600; margin: 0 0 8px; }
+.avis { color: var(--alerte); font-size: 14px; margin: 6px 0; }
+.essais { margin: 6px 0; padding-left: 20px; font-size: 14px; }
+#courbe { margin-top: 8px; }

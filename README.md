@@ -38,6 +38,9 @@ que les étapes de la partie 6 ne sont pas faites à la main.
 | `collecteur/collecteur.py` | Service Raspberry : MQTT → mémoire → SQLite + API JSON + site |
 | `collecteur/site/` | Site d'analyse (HTML, CSS, JavaScript sans dépendance), servi sur le port 8080 |
 | `collecteur/site/app/` | Appli smartphone « Ma conso » (PWA à ajouter à l'écran d'accueil), icônes dans `app/icones/` |
+| `collecteur/detecteur.py` | Détecteur d'équipement : reconnaît les appareils à leur saut de courant (partie 7) |
+| `firmware/detecteur_d1mini/` | Programme du D1 mini : une pince sur l'arrivée générale, une mesure par seconde |
+| `firmware/amperemetre_d1mini/` | Ampèremètre vintage : aiguille déplacée par un servomoteur selon le courant total |
 | `collecteur/config.example.toml` | Configuration du service |
 | `collecteur/deploiement/` | Script d'installation, service systemd, configuration Mosquitto |
 | `collecteur/outils/simulateur.py` | Faux boîtier, pour tester le Raspberry sans le prototype |
@@ -157,6 +160,8 @@ Vérifier : `journalctl -u capteur-collecteur -f` et `curl http://localhost:8080
 
 Mettre à jour une installation existante (les données et `config.toml` sont gardés) :
 `git pull && cd collecteur && sudo ./deploiement/installer.sh`.
+Sans dépôt git sur le Raspberry : copier le dossier `collecteur/` depuis le PC (`scp -r`), puis y lancer
+`sudo bash deploiement/installer.sh`. Contrôler ensuite la version avec `curl http://localhost:8080/api/sante`.
 Sans le prototype : `python3 outils/simulateur.py -u capteur -p <mot de passe>`.
 
 ### Ménagement de la carte SD
@@ -206,7 +211,7 @@ aucune bibliothèque chargée depuis internet. Il lit uniquement l'API ci-dessus
 
 | Vue | Contenu |
 | --- | --- |
-| **En direct** | Puissance et courant de chaque voie, total, tension, état du boîtier ; mise à jour toutes les 10 s |
+| **En direct** | Voyant de chaque appareil enregistré (vert : en marche) ; puissance et courant de chaque voie, total, tension, état du boîtier ; mise à jour toutes les 10 s |
 | **Journée** | Choix du jour ; énergie heure par heure par voie (barres empilées, heures creuses grisées), courbe de puissance minute, tableau HP/HC, part et pointe par voie |
 | **Historique** | 7 jours, 30 jours, 90 jours ou 1 an ; énergie par jour et par voie, répartition HP/HC, repères (voie la plus consommatrice, jour record, projection annuelle, talon de veille de la veille) |
 | **Réglages** | **Renommer les pinces** (le nom choisi remplace celui du firmware partout, sans reflasher l'ESP32), contrat (heures creuses, prix), état du service |
@@ -276,8 +281,11 @@ téléphone reste « Ma conso ». Fichiers dans `collecteur/site/app/icones/` :
 | `icone.svg` | Onglet du navigateur (site et appli) : le logo en PNG 256 px intégré (pas un tracé vectoriel) |
 
 Pour changer de logo, remplacer ces cinq fichiers sous les mêmes noms, puis changer `CACHE` dans `sw.js`
-(`ma-conso-v3`, `v4`…) pour renouveler le cache hors ligne. Un téléphone où l'appli est déjà sur l'écran
+(`ma-conso-v5`, `v6`…) pour renouveler le cache hors ligne. Un téléphone où l'appli est déjà sur l'écran
 d'accueil peut garder l'ancienne icône : la supprimer puis l'ajouter de nouveau.
+
+« Mes appareils » a son propre logo (la loupe et la prise, fourni par Vincent le 28/12/2026), dans
+`collecteur/site/appareils/icones/` : mêmes noms et mêmes usages, sans le SVG ; son cache est `mes-appareils-v3`.
 
 ### Accès depuis l'extérieur : VPN WireGuard de la Freebox (choix du 20/12/2026)
 
@@ -474,6 +482,24 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
 
 ## Journal des changements
 
+- **Collecteur 0.5.7 (28/12/2026)** : réunit le détecteur d'équipement (0.5.6) et le logo « Rubriques compteur ».
+  Cache de l'appli `ma-conso-v5`, pour que les téléphones prennent les nouvelles icônes.
+
+- **Collecteur 0.5.6 (28/12/2026)** : « Mes appareils » prend le logo du détecteur fourni par Vincent (icônes,
+  en-tête, onglet). Après trois essais trop différents, « Recommencer » remplace « Enregistrer ».
+
+- **Collecteur 0.5.4 (28/12/2026)** : un voyant par appareil enregistré, dans « Mes appareils » et dans la vue
+  « En direct » du site : vert en marche, éteint à l'arrêt, orange si l'appli hésite, bleu en pause. Aucun voyant ne
+  reste vert si le capteur ne répond plus. La base n'est pas modifiée.
+
+- **Collecteur 0.5.1 (28/12/2026)** : d'après les premières vraies mesures, un nouvel appareil n'est plus montré
+  « en marche » si le courant total ne le permet pas ; les petits sauts (moins de 1 A) et les cas rares sont repliés.
+
+- **Collecteur 0.5.0 + appli « Mes appareils » 0.1 (27/12/2026)** : nouvelle appli installable sur `/appareils/` ;
+  les sauts de courant inconnus sont regroupés et proposés à l'identification (`nouveaux` dans `/api/equipements`,
+  `POST /api/nouveaux`) ; état d'un appareil corrigeable à la main. `/app/appareils.html` y renvoie.
+  Testé seulement sur une maison simulée.
+
 - **Logo « Rubriques compteur » (28/12/2026)** : maison dorée avec jauge et éclair à la place du logo « Rubriques
   Domotique », dans toutes les tailles d'icône ; titre « Rubriques compteur » à côté du logo en haut du site et de
   l'appli, avec « Consommation électrique » ou « Ma conso » en dessous ; cache de l'appli `ma-conso-v3`.
@@ -514,3 +540,120 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
 
 - **0.1.0 (19/12/2026)** : premier firmware (3 voies, OLED, MQTT, calibrage série, Home Assistant)
   et premier collecteur Raspberry (MQTT, SQLite par lots, HP/HC, API JSON, installation systemd).
+
+## 7. Détecteur d'équipement (D1 mini + 1 pince)
+
+<img src="collecteur/site/appareils/icones/icone-192.png" alt="Logo du détecteur d'équipement : une prise sous une loupe" width="96">
+
+Une pince sur l'arrivée générale envoie le courant total chaque seconde. Chaque pince a son nom : les mesures ne sont jamais mélangées ni additionnées. Le collecteur repère les
+marches de courant, les compare aux signatures enregistrées et affiche chaque appareil « en marche »,
+« arrêté » ou « incertain » dans l'appli « Mes appareils », `http://<raspberry>:8080/appareils/` (lien dans « Ma conso »).
+Pas de transfo : on compare des ampères, pas des watts.
+
+**État : programmes compilés (cœur ESP8266 3.1.2) mais jamais essayés sur une carte ; reconnaissance testée seulement sur des mesures simulées.** Les seuils (0,4 A, 10 %) sont à régler sur de vraies mesures.
+
+```
+ pince ──> D1 mini ──MQTT capteur/maison/rapide──> collecteur ──> état des appareils, événements
+             └─ écran                                  ├─ base : courant total à la minute
+                                                       └─ /api/courant ──> D1 mini de l'ampèremètre
+```
+
+### L'appli « Mes appareils »
+
+Appli à part, avec sa propre icône, dans `collecteur/site/appareils/`. Sur l'iPhone : ouvrir
+`http://192.168.1.13:8080/appareils/` dans Safari, Partager, « Sur l'écran d'accueil ». En http, le mode hors
+ligne reste inactif (comme pour « Ma conso ») : l'appli a de toute façon besoin du Raspberry.
+
+| Bloc | Contenu |
+| --- | --- |
+| **Nouveaux, à identifier** | Sauts de courant inconnus regroupés par ressemblance : leur donner un nom, les rattacher à un appareil proche (30 % d'écart au plus) ou ne plus les proposer |
+| **En marche**, **À vérifier**, **Arrêtés** | État de chaque appareil ; un appui permet de corriger l'état, renommer, refaire l'étalonnage ou supprimer. Si plusieurs appareils conviennent : « Bouilloire ou Four », avec un bouton pour choisir |
+| **Ajouter un appareil** | Étalonnage guidé en trois essais, plus précis qu'un nom donné après un seul démarrage |
+| **Démarrages et arrêts** | Historique, avec correction de l'appareil reconnu |
+
+Un nouvel appareil est proposé dès son premier démarrage. Vu une seule fois, il quitte la liste au bout d'une
+heure ; vu au moins deux fois, il y reste 30 jours. Un appareil qui consomme à plusieurs niveaux (lave-linge :
+moteur, chauffage) peut apparaître plusieurs fois : donner un nom à chaque partie, « Lave-linge chauffage ».
+
+### Installer la nouvelle pince
+
+L'ancien D1 mini, qui écrivait dans `courants.php`, est démonté depuis le 27/12/2026 : tout passe par le collecteur.
+
+```
+ 3,3 V ──[10 kΩ]──┬──[10 kΩ]── G        fil 1 de la pince ── point milieu
+                  ├── + 10 µF − ── G     fil 2 de la pince ── A0
+             point milieu
+```
+
+Pince SCT-013-030 (30 A / 1 V, résistance interne). Écran LCD I2C facultatif : SDA sur D2, SCL sur D1, 5V, G.
+Montage, téléversement et essais se font sur table. La pose de la pince dans le tableau est le travail d'un
+électricien ; elle entoure **un seul fil**, la phase de l'arrivée générale.
+
+1. IDE Arduino : carte « LOLIN(WEMOS) D1 R2 & mini », bibliothèques PubSubClient et LiquidCrystal_I2C.
+2. Copier `secrets.example.h` en `secrets.h`, le remplir (Wi-Fi, compte MQTT du boîtier ESP32) ; téléverser.
+3. Moniteur série à 115200 bauds : `etat`, puis `bruit` (pince hors de tout câble).
+4. Une fois posée : `cal 8.70` avec le courant réel, lu sur une pince ampèremétrique, ou sur
+   l'écran du Linky (puissance apparente en VA divisée par la tension).
+
+Avec `OTA_MDP` rempli, les mises à jour suivantes se font par Wi-Fi, sans ressortir le boîtier.
+
+### Message envoyé chaque seconde
+
+`{"fw":"0.3.0","boot":123,"seq":42,"i":8.702,"max":8.810,"ecr":0,"age":0.1,"rssi":-67,"coupures":0,"raison":0,"perdues":0}`
+
+- `i` courant médian de la seconde, `max` plus forte fenêtre de 100 ms (pic de démarrage), `ecr` = 1 si la pince
+  ou l'entrée sature.
+- `age` : retard en secondes. Pendant une coupure du Wi-Fi, le D1 mini garde jusqu'à 3 minutes de mesures et les
+  renvoie ensuite ; le collecteur les remet à leur heure et ignore les doublons (`seq`).
+- `rssi` force du Wi-Fi (vers -60 : bonne ; sous -80 : faible), `coupures` depuis le démarrage, `raison` code
+  ESP8266 de la dernière (200 : signal perdu), `perdues` mesures jamais envoyées. Visibles dans `/api/equipements`,
+  rubrique `capteurs[].liaison`.
+
+### Courant total pour l'ampèremètre et les autres montages
+
+| Route | Contenu |
+| --- | --- |
+| `GET /api/courant?capteur=maison` | `{"ok": true, "i": 12.34, "w": 2838, "age": 1, "capteur": "maison"}`. `ok` faux si la dernière mesure a plus de 10 s, ou si le nom manque alors qu'il y a plusieurs pinces ; `w` estimé à 226 V |
+| `GET /api/courant/minutes?depuis=<unix>&jusqua=<unix>` | Moyenne et maximum par minute (24 h par défaut) |
+| `GET /api/courbe?capteur=maison&duree=300` | Mesures à la seconde, 1 h au plus, en mémoire seulement |
+| `GET /api/equipements` | Appareils, états, 50 derniers événements, étalonnage en cours |
+| `POST /api/nouveaux` | `{"action": "nommer" / "rattacher" / "ignorer", "id": …}` : un groupe de sauts inconnus, désigné par un de ses événements |
+| `POST /api/equipements`, `/api/etalonnage`, `/api/evenements` | Réglages, étalonnage et corrections, utilisés par la page |
+
+Table SQLite `courant_minute` (`capteur`, `ts`, `i_moy`, `i_max`, `n`), écrite toutes les 5 minutes.
+
+### Aiguille de l'ampèremètre vintage (servomoteur)
+
+`firmware/amperemetre_d1mini/` : un D1 mini lit `/api/courant?capteur=maison` toutes les 2 s et place l'aiguille avec un
+petit servomoteur. Le mécanisme d'origine n'est pas utilisé, il n'y a aucun 230 V dans ce montage.
+
+| Servomoteur | D1 mini |
+| --- | --- |
+| Signal (orange ou jaune) | D5 |
+| + (rouge) | 5V |
+| − (marron ou noir) | G |
+
+Alimenter par un chargeur USB d'au moins 1 A ; si le D1 mini redémarre quand l'aiguille bouge, ajouter un
+condensateur de 470 µF entre 5V et G. Réglage au moniteur série (115200 bauds) : taper un angle, par exemple
+`90`, noter l'angle de chaque trait du cadran et les recopier dans la table `CADRAN` ; `auto` reprend la mesure.
+Commencer avec l'aiguille **démontée**, pour ne pas la forcer contre une butée.
+
+### Limites
+
+- La pince sature un peu au-dessus de 30 A (accepté par Vincent) : au-delà, les sauts ne sont plus fiables.
+- Deux appareils presque identiques restent « incertains » au démarrage. À l'arrêt, le démarrage et l'arrêt sont comparés ensemble aux signatures :
+  si un seul appareil convient, l'historique est corrigé. Sinon, on corrige à la main. `doutes` dans `/api/equipements` liste les démarrages en attente.
+- Un appareil à étapes (sèche-linge) est reconnu à sa plus grande montée et à sa plus grande baisse ; l'étape suivante lui est attribuée.
+- Un étalonnage dont les essais s'écartent de plus de 15 % est refusé, et la tolérance ne dépasse jamais 20 % de la signature.
+- Deux démarrages à moins de 3 secondes d'intervalle comptent pour une seule marche.
+- Sans tension mesurée, les courants d'un moteur et d'une résistance ne s'additionnent pas exactement.
+- Après plus de 60 s sans aucune mesure, même en retard, les appareils deviennent « incertains » jusqu'au prochain indice.
+
+### Essayer et tester
+
+```bash
+cd collecteur
+python3 outils/demo_appareils.py              # maison simulée, sans matériel
+python3 -m unittest discover -s tests
+g++ -O2 -Wall -o /tmp/test_mesure ../firmware/tests/test_mesure.cpp && /tmp/test_mesure
+```
