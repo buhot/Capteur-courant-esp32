@@ -173,6 +173,85 @@ class TestDetection(unittest.TestCase):
         self.assertGreaterEqual(bons / total, 0.8, f"{bons}/{total}")
 
 
+class TestDemarragesEnDoute(unittest.TestCase):
+    """Bouilloire, four et lave-linge : presque le même démarrage, un arrêt un peu différent."""
+    SIGNATURES = {"Bouilloire": (9.6, 9.65), "Four": (9.5, 9.1), "Lave-linge": (8.9, 8.7)}
+
+    def setUp(self):
+        self.t = 1_800_000_000.0
+        self.d = Detecteur(":memory:", lambda: self.t)
+        self.addCleanup(self.d.cx.close)
+        with self.d.cx:
+            for nom, (on, off) in self.SIGNATURES.items():
+                self.d.cx.execute("INSERT INTO equipements (capteur, nom, saut_on, saut_off, pic, ecart) "
+                                  "VALUES ('maison', ?, ?, ?, ?, 0.05)", (nom, on, off, on))
+        self.d._charger()
+        self.ids = {e["nom"]: i for i, e in self.d.equipements.items()}
+        self.seq = 0
+        self.niveau(2.0)                                        # trop faible : tous arrêtés
+
+    def niveau(self, i, secondes=10):
+        for _ in range(secondes):
+            self.t += 1
+            self.seq += 1
+            self.d.traiter("maison", json.dumps({"boot": 1, "seq": self.seq, "i": i, "max": i}).encode())
+
+    def glisser(self, de, a):                                   # le four baisse un peu en chauffant
+        for n in range(1, 41):
+            self.niveau(de + (a - de) * n / 40, 3)
+
+    def etats(self):
+        return {e["nom"]: e["etat"] for e in self.d.resume()["equipements"]}
+
+    def test_l_arret_dit_lequel_c_etait(self):
+        self.niveau(11.55)
+        self.assertEqual(self.etats()["Four"], "incertain")
+        self.assertIn(self.ids["Four"], self.d.resume()["doutes"][0]["candidats"])
+        self.glisser(11.55, 11.1)
+        self.niveau(2.0)
+        self.assertEqual(self.etats(), dict.fromkeys(self.SIGNATURES, "arret"))
+        r = self.d.resume()
+        self.assertEqual([(e["equipement"], e["statut"]) for e in r["evenements"]],
+                         [(self.ids["Four"], "reconnu")] * 2)    # le démarrage est corrigé après coup
+        self.assertEqual(r["doutes"], [])
+
+    def test_arret_douteux_tout_est_quand_meme_arrete(self):
+        self.niveau(11.55)
+        self.niveau(2.0 + 0.17)                                 # -9,38 : bouilloire ou four
+        self.assertEqual(self.d.resume()["evenements"][0]["statut"], "incertain")
+        self.assertEqual(self.d.resume()["doutes"], [])
+        self.assertEqual(self.etats(), dict.fromkeys(self.SIGNATURES, "arret"))
+
+    def test_deux_en_meme_temps(self):
+        self.niveau(11.55)                                      # bouilloire ou four
+        self.niveau(21.05)                                      # l'autre
+        self.assertEqual(len(self.d.resume()["doutes"]), 2)
+        self.niveau(21.05 - 9.75)                               # la bouilloire s'arrête
+        etats = self.etats()
+        self.assertEqual(etats["Bouilloire"], "arret")
+        self.assertNotEqual(etats["Four"], "arret")
+
+    def test_l_utilisateur_tranche(self):
+        self.niveau(11.55)
+        ev = self.d.resume()["evenements"][0]["id"]
+        self.d.corriger({"id": ev, "equipement": self.ids["Four"]})
+        self.assertEqual(self.etats(), {"Bouilloire": "arret", "Four": "marche", "Lave-linge": "arret"})
+        self.assertEqual(self.d.resume()["doutes"], [])
+
+    def test_etat_force_et_suppression(self):
+        self.niveau(11.55)
+        self.d.agir_equipement({"action": "supprimer", "id": self.ids["Lave-linge"]})
+        self.d.agir_equipement({"action": "etat", "id": self.ids["Bouilloire"], "etat": "arret"})
+        self.assertEqual(self.etats(), {"Bouilloire": "arret", "Four": "marche"})   # il ne reste que lui
+
+    def test_coupure_oublie_les_doutes(self):
+        self.niveau(11.55)
+        self.t += 90
+        self.niveau(11.55)
+        self.assertEqual(self.d.resume()["doutes"], [])
+        self.assertEqual(set(self.etats().values()), {"incertain"})
+
+
 class TestNouveauxAppareils(unittest.TestCase):
     def setUp(self):
         self.b = Banc()

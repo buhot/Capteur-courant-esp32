@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import sqlite3
 import threading
 import time
@@ -86,6 +87,16 @@ class Saut:
     avant: float
     apres: float
     pic: float
+
+
+@dataclass
+class Doute:
+    """Démarrage que plusieurs appareils expliquent : l'arrêt dira souvent lequel c'était."""
+    evenement: int
+    capteur: str
+    ts: float
+    delta: float
+    avant: dict[int, tuple[str, float]]         # candidats, et leur état avant ce démarrage
 
 
 class Suivi:
@@ -281,6 +292,8 @@ class Detecteur:
         self.equipements: dict[int, dict] = {}
         # au démarrage on ne sait pas ce qui tourne : « incertain » jusqu'au premier indice
         self.etats: dict[int, tuple[str, float]] = {}
+        self.doutes: list[Doute] = []                    # démarrages pas encore départagés
+        self.departs: dict[int, float] = {}              # marche mesurée au démarrage en cours (A)
         self._groupes: list[Groupe] | None = None        # calculés à la demande
         self._charger()
 
@@ -289,6 +302,9 @@ class Detecteur:
         for ident in self.equipements:
             self.etats.setdefault(ident, (INCERTAIN, self.horloge()))
         self.etats = {i: e for i, e in self.etats.items() if i in self.equipements}
+        self.departs = {i: x for i, x in self.departs.items() if i in self.equipements}
+        for ident in {i for d in self.doutes for i in d.avant} - set(self.equipements):
+            self._ecarter(ident)
 
     # -- réception ---------------------------------------------------------
     def traiter(self, capteur: str, charge: bytes) -> None:
@@ -317,6 +333,7 @@ class Detecteur:
             if suivi.dernier_ts and (ts - suivi.dernier_ts > COUPURE_S or boot != suivi.boot):
                 # des démarrages ont pu nous échapper : ce qui tournait devient incertain
                 suivi.repartir()
+                self.doutes = [d for d in self.doutes if d.capteur != capteur]
                 for ident in self._du_capteur(capteur):
                     self._poser(ident, INCERTAIN, ts)
                 suivi.continu_depuis = ts
@@ -340,6 +357,8 @@ class Detecteur:
         return [i for i, e in self.equipements.items() if e["capteur"] == capteur]
 
     def _poser(self, ident: int, etat: str, ts: float) -> None:
+        if etat != MARCHE:
+            self.departs.pop(ident, None)
         if self.etats.get(ident, (None,))[0] != etat:
             self.etats[ident] = (etat, ts)
 
@@ -350,36 +369,121 @@ class Detecteur:
             besoin = min(e["saut_on"], e["saut_off"])
             if self.etats[ident][0] != ARRET and niveau < besoin - tolerance(besoin, e["ecart"]):
                 self._poser(ident, ARRET, ts)
+                self._ecarter(ident)
 
     # -- reconnaissance ------------------------------------------------------
     def _identifier(self, capteur: str, s: Saut) -> None:
         demarre = s.delta > 0
-        cle, impossible = ("saut_on", MARCHE) if demarre else ("saut_off", ARRET)
-        notes = []
-        for ident in self._du_capteur(capteur):
-            e = self.equipements[ident]
-            if self.etats[ident][0] == impossible:              # déjà en marche, ou déjà arrêté
-                continue
-            note = abs(abs(s.delta) - e[cle]) / tolerance(e[cle], e["ecart"])
-            if note <= 1:
-                notes.append((note, ident))
-        notes.sort()
+        notes = self._notes_depart(capteur, s) if demarre else self._notes_arret(capteur, s)
         proches = [ident for note, ident in notes if note - notes[0][0] < AMBIGU]
         if demarre and len(proches) > 1:
             proches = self._departager_par_pic(proches, s.pic)
 
         trouve = proches[0] if len(proches) == 1 else None
         statut = "reconnu" if trouve else ("incertain" if proches else "inconnu")
-        if trouve:
-            self._poser(trouve, MARCHE if demarre else ARRET, s.ts)
-        else:
-            for ident in proches:
-                self._poser(ident, INCERTAIN, s.ts)
         with self.cx:
-            self.cx.execute(
+            ident_ev = self.cx.execute(
                 "INSERT INTO evenements (ts, capteur, saut, pic, equipement, statut, candidats) VALUES (?,?,?,?,?,?,?)",
-                (int(s.ts), capteur, s.delta, s.pic, trouve, statut, json.dumps(proches)))
+                (int(s.ts), capteur, s.delta, s.pic, trouve, statut, json.dumps(proches))).lastrowid
         self._groupes = None
+        if demarre:
+            if trouve:
+                self._en_marche(trouve, s.delta, s.ts)
+            elif proches:
+                self._douter(ident_ev, capteur, s, proches)
+        elif trouve:
+            doute = self._doute_de(trouve, -s.delta)
+            if doute:
+                self._trancher(doute, trouve)
+            self._poser(trouve, ARRET, s.ts)
+        elif proches:
+            communs = [d for d in self.doutes if all(i in d.avant for i in proches)]
+            if len(communs) == 1 and not any(i in d.avant for d in self.doutes
+                                             for i in proches if d is not communs[0]):
+                self._abandonner(communs[0], s.ts)      # on ignore lequel, mais il est arrêté
+            else:
+                for ident in proches:
+                    self._poser(ident, INCERTAIN, s.ts)
+
+    def _notes_depart(self, capteur: str, s: Saut) -> list[tuple[float, int]]:
+        """Écart entre la marche et chaque appareil possible (1 = limite acceptée), du plus petit au plus grand."""
+        notes = []
+        for ident in self._du_capteur(capteur):
+            e = self.equipements[ident]
+            if self.etats[ident][0] != MARCHE:
+                note = abs(s.delta - e["saut_on"]) / tolerance(e["saut_on"], e["ecart"])
+                if note <= 1:
+                    notes.append((note, ident))
+        return sorted(notes)
+
+    def _notes_arret(self, capteur: str, s: Saut) -> list[tuple[float, int]]:
+        """Pareil pour un arrêt, en tenant compte aussi du démarrage qui lui correspond."""
+        notes = []
+        for ident in self._du_capteur(capteur):
+            e = self.equipements[ident]
+            if self.etats[ident][0] == ARRET:
+                continue
+            note = abs(-s.delta - e["saut_off"]) / tolerance(e["saut_off"], e["ecart"])
+            if note > 1:
+                continue
+            doute = self._doute_de(ident, -s.delta)
+            depart = doute.delta if doute else self.departs.get(ident)
+            note_on = (note if depart is None                # démarrage pas vu : ni pour, ni contre
+                       else abs(depart - e["saut_on"]) / tolerance(e["saut_on"], e["ecart"]))
+            notes.append((math.hypot(note, note_on), ident))
+        return sorted(notes)
+
+    # -- démarrages à départager ------------------------------------------------
+    def _en_marche(self, ident: int, delta: float, ts: float) -> None:
+        self._poser(ident, MARCHE, ts)
+        self.departs[ident] = delta
+        self._ecarter(ident)                                # il ne peut pas être aussi un autre démarrage
+
+    def _douter(self, ident_ev: int, capteur: str, s: Saut, proches: list[int]) -> None:
+        avant = {}
+        for ident in proches:
+            deja = next((d for d in self.doutes if ident in d.avant), None)
+            avant[ident] = deja.avant[ident] if deja else self.etats[ident]
+            self._poser(ident, INCERTAIN, s.ts)
+        self.doutes.append(Doute(ident_ev, capteur, s.ts, s.delta, avant))
+
+    def _doute_de(self, ident: int, arret: float) -> Doute | None:
+        """Le démarrage en doute de cet appareil dont la marche ressemble le plus à cet arrêt."""
+        return min((d for d in self.doutes if ident in d.avant),
+                   key=lambda d: abs(d.delta - arret), default=None)
+
+    def _liberer(self, ident: int, etat: tuple[str, float]) -> None:
+        """Un appareil sort d'un doute : il reprend son état d'avant, sauf s'il est dans un autre doute."""
+        if self.etats.get(ident, (None,))[0] == INCERTAIN and not any(ident in d.avant for d in self.doutes):
+            self.etats[ident] = etat
+
+    def _abandonner(self, doute: Doute, ts: float) -> None:
+        self.doutes.remove(doute)
+        for ident, etat in doute.avant.items():
+            self._liberer(ident, etat if etat[0] == INCERTAIN else (ARRET, ts))
+
+    def _trancher(self, doute: Doute, ident: int) -> None:
+        """Le démarrage en doute était celui de cet appareil : on corrige l'historique et les états."""
+        self.doutes.remove(doute)
+        with self.cx:
+            self.cx.execute("UPDATE evenements SET equipement=?, statut='reconnu' WHERE id=?",
+                            (ident, doute.evenement))
+        self._groupes = None
+        for autre, etat in doute.avant.items():
+            if autre != ident:
+                self._liberer(autre, etat)
+        self._en_marche(ident, doute.delta, doute.ts)
+
+    def _ecarter(self, ident: int) -> None:
+        """Cet appareil n'explique plus aucun démarrage en doute ; s'il n'en reste qu'un, c'est lui."""
+        for doute in list(self.doutes):
+            if doute not in self.doutes or ident not in doute.avant:
+                continue
+            del doute.avant[ident]
+            if len(doute.avant) == 1:
+                self._trancher(doute, next(iter(doute.avant)))
+            elif not doute.avant:
+                self.doutes.remove(doute)
 
     def _departager_par_pic(self, idents: list[int], pic: float) -> list[int]:
         """Même marche mais pics de démarrage bien différents : le pic tranche."""
@@ -442,7 +546,12 @@ class Detecteur:
                 elif action == "etat":
                     if corps.get("etat") not in (MARCHE, ARRET):
                         raise ValueError("état invalide")
-                    self._poser(ident, corps["etat"], self.horloge())
+                    doute = next((d for d in reversed(self.doutes) if ident in d.avant), None)
+                    if corps["etat"] == MARCHE and doute:
+                        self._trancher(doute, ident)
+                    else:
+                        self._poser(ident, corps["etat"], self.horloge())
+                        self._ecarter(ident)
                 elif action == "supprimer":
                     self.cx.execute("DELETE FROM equipements WHERE id=?", (ident,))
                     self.cx.execute("""UPDATE evenements SET equipement=NULL, statut='inconnu'
@@ -538,6 +647,10 @@ class Detecteur:
             ev = self.cx.execute("SELECT * FROM evenements WHERE id=?", (ident_ev,)).fetchone()
             if ev is None:
                 raise ValueError("événement inconnu")
+            doute = next((d for d in self.doutes if d.evenement == ident_ev), None)
+            if doute:                                            # l'utilisateur tranche lui-même
+                doute.avant.setdefault(ident, self.etats[ident])
+                self._trancher(doute, ident)
             touches = {ident, *json.loads(ev["candidats"])} | ({ev["equipement"]} - {None})
             with self.cx:
                 self.cx.execute("UPDATE evenements SET equipement=?, statut='corrige' WHERE id=?", (ident, ident_ev))
@@ -554,7 +667,8 @@ class Detecteur:
                         "SELECT saut, ts FROM evenements WHERE equipement=? ORDER BY id DESC LIMIT 1",
                         (autre,)).fetchone()
                     self.etats[autre] = ((MARCHE if dernier["saut"] > 0 else ARRET, dernier["ts"])
-                                         if dernier else (INCERTAIN, ev["ts"]))
+                                         if dernier else doute.avant[autre] if doute and autre in doute.avant
+                                         else (INCERTAIN, ev["ts"]))
         return self.resume()
 
     def _existant(self, ident: int) -> dict:
@@ -637,7 +751,10 @@ class Detecteur:
                 evenements.append({**dict(r), "candidats": json.loads(r["candidats"])})
             return {"maintenant": maintenant, "capteurs": capteurs, "equipements": equipements,
                     "evenements": evenements, "etalonnage": self._resume_etalonnage(),
-                    "nouveaux": self._resume_nouveaux(maintenant)}
+                    "nouveaux": self._resume_nouveaux(maintenant),
+                    # « l'un de ces appareils vient de démarrer », tant que rien ne les départage
+                    "doutes": [{"id": d.evenement, "capteur": d.capteur, "depuis": d.ts, "saut": d.delta,
+                                "candidats": list(d.avant)} for d in self.doutes]}
 
     def _resume_nouveaux(self, maintenant: float) -> list[dict]:
         """Groupes à proposer : vus au moins deux fois, ou une seule fois dans la dernière heure.
