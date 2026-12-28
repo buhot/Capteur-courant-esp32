@@ -857,7 +857,7 @@ class Detecteur:
         et = self.etalonnage
         if et is None:
             return None
-        res = {"capteur": et.capteur, "nom": et.nom, "etape": et.etape(self.suivis.get(et.capteur)),
+        res = {"capteur": et.capteur, "nom": et.nom, "equipement": et.equipement, "etape": et.etape(self.suivis.get(et.capteur)),
                "essais": et.essais, "total": ESSAIS, "message": et.message}
         if et.fini:
             g = et.signature()

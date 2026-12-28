@@ -1,5 +1,4 @@
 /* Appli « Mes appareils » : complète ../app/app.css (couleurs, cartes, boutons). */
-.logo { border-radius: 10px; }
 .nouveau { border-color: var(--accent); }
 .nouveau h2 { color: var(--accent); }
 .nouveau .actions input { flex: 1 1 100%; }

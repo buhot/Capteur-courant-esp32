@@ -85,11 +85,12 @@ function afficherGuide() {
       el("li", {}, `+${f2.format(e.on)} A au démarrage, −${f2.format(e.off)} A à l'arrêt`))),
     g ? null : el("p", { class: "detail" }, `Essai ${et.essais.length + 1} sur ${et.total}`),
     g ? el("p", { class: "detail" }, `Signature : ${f2.format(g.saut_on)} A, à ${f2.format(g.ecart)} A près.`) : null,
-    g && !et.stable ? el("p", { class: "avis" }, "Les essais sont trop différents. Mieux vaut recommencer au calme.") : null,
+    g && !et.stable ? el("p", { class: "avis" }, "Les essais sont trop différents pour être enregistrés. Recommence, sans rien allumer d'autre.") : null,
     g && et.semblables.length ? el("p", { class: "avis" },
       `Cette signature ressemble à : ${et.semblables.join(", ")}. L'appli affichera parfois « incertain ».`) : null,
     el("div", { class: "actions" },
-      g ? bouton("Enregistrer", () => agir("/api/etalonnage", { action: "enregistrer" })) : null,
+      !g ? null : et.stable ? bouton("Enregistrer", () => agir("/api/etalonnage", { action: "enregistrer" }))
+        : bouton("Recommencer", () => agir("/api/etalonnage", { action: "demarrer", capteur: et.capteur, nom: et.nom, equipement: et.equipement })),
       bouton("Annuler", () => agir("/api/etalonnage", { action: "annuler" }), "discret")),
   ];
   $("guide").replaceChildren(...enfants.filter(Boolean));

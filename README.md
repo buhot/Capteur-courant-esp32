@@ -283,6 +283,9 @@ Pour changer de logo, remplacer ces cinq fichiers sous les mêmes noms, puis cha
 (`ma-conso-v2`, `v3`…) pour renouveler le cache hors ligne. Un téléphone où l'appli est déjà sur l'écran
 d'accueil peut garder l'ancienne icône : la supprimer puis l'ajouter de nouveau.
 
+« Mes appareils » a son propre logo (la loupe et la prise, fourni par Vincent le 28/12/2026), dans
+`collecteur/site/appareils/icones/` : mêmes noms et mêmes usages, sans le SVG ; son cache est `mes-appareils-v3`.
+
 ### Accès depuis l'extérieur : VPN WireGuard de la Freebox (choix du 20/12/2026)
 
 Le téléphone se connecte d'abord à la Freebox par un tunnel chiffré, puis ouvre l'appli
@@ -478,6 +481,9 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
 
 ## Journal des changements
 
+- **Collecteur 0.5.6 (28/12/2026)** : « Mes appareils » prend le logo du détecteur fourni par Vincent (icônes,
+  en-tête, onglet). Après trois essais trop différents, « Recommencer » remplace « Enregistrer ».
+
 - **Collecteur 0.5.4 (28/12/2026)** : un voyant par appareil enregistré, dans « Mes appareils » et dans la vue
   « En direct » du site : vert en marche, éteint à l'arrêt, orange si l'appli hésite, bleu en pause. Aucun voyant ne
   reste vert si le capteur ne répond plus. La base n'est pas modifiée.
@@ -527,6 +533,8 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
   et premier collecteur Raspberry (MQTT, SQLite par lots, HP/HC, API JSON, installation systemd).
 
 ## 7. Détecteur d'équipement (D1 mini + 1 pince)
+
+<img src="collecteur/site/appareils/icones/icone-192.png" alt="Logo du détecteur d'équipement : une prise sous une loupe" width="96">
 
 Une pince sur l'arrivée générale envoie le courant total chaque seconde. Chaque pince a son nom : les mesures ne sont jamais mélangées ni additionnées. Le collecteur repère les
 marches de courant, les compare aux signatures enregistrées et affiche chaque appareil « en marche »,
