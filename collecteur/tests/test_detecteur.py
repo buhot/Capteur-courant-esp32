@@ -244,6 +244,25 @@ class TestDemarragesEnDoute(unittest.TestCase):
         self.d.agir_equipement({"action": "etat", "id": self.ids["Bouilloire"], "etat": "arret"})
         self.assertEqual(self.etats(), {"Bouilloire": "arret", "Four": "marche"})   # il ne reste que lui
 
+    def test_essais_trop_differents_refuses(self):
+        self.d.agir_etalonnage({"action": "demarrer", "capteur": "maison", "nom": "Sèche-linge"})
+        for saut in (3.0, 8.0, 10.0):
+            self.niveau(2.0 + saut)
+            self.niveau(2.0)
+        self.assertFalse(self.d.resume()["etalonnage"]["stable"])
+        with self.assertRaises(ValueError):
+            self.d.agir_etalonnage({"action": "enregistrer"})
+        self.assertNotIn("Sèche-linge", self.etats())
+        self.d.agir_etalonnage({"action": "demarrer", "capteur": "maison", "nom": "Sèche-linge"})   # on peut refaire
+
+    def test_vieille_signature_trop_large_bornee(self):
+        with self.d.cx:                                         # enregistrée avant ce contrôle
+            self.d.cx.execute("INSERT INTO equipements (capteur, nom, saut_on, saut_off, pic, ecart) "
+                              "VALUES ('maison', 'Sèche-linge', 6.2, 7.3, 7.7, 5.6)")
+        self.d._charger()
+        self.niveau(2.7)
+        self.assertEqual(self.d.resume()["evenements"][0]["statut"], "inconnu")
+
     def test_coupure_oublie_les_doutes(self):
         self.niveau(11.55)
         self.t += 90

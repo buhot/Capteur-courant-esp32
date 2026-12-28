@@ -30,6 +30,8 @@ log = logging.getLogger("detecteur")
 SEUIL_SAUT_A = 0.4          # plus petite marche prise en compte (environ 90 W)
 TOLERANCE = 0.10            # écart relatif accepté avec la signature
 TOLERANCE_MIN_A = 0.25      # et jamais moins que cette valeur
+TOLERANCE_MAX = 0.20        # ni plus que cet écart relatif, même si les essais étaient irréguliers
+ECART_ESSAIS_MAX = 0.15     # au-delà, les essais d'étalonnage ne décrivent pas un seul démarrage
 AMBIGU = 0.35               # deux candidats plus proches que cela : « incertain »
 FENETRE = 3                 # nombre de mesures pour juger que le courant est stable
 COUPURE_S = 60              # sans mesure pendant ce temps, on repart de zéro
@@ -206,7 +208,11 @@ class Etalonnage:
 
 
 def tolerance(reference: float, ecart: float) -> float:
-    return max(TOLERANCE_MIN_A, TOLERANCE * reference, 2 * ecart)
+    return max(TOLERANCE_MIN_A, TOLERANCE * reference, min(2 * ecart, TOLERANCE_MAX * reference))
+
+
+def essais_reguliers(signature: dict) -> bool:
+    return signature["ecart"] <= max(TOLERANCE_MIN_A, ECART_ESSAIS_MAX * signature["saut_on"])
 
 
 class Groupe:
@@ -514,6 +520,8 @@ class Detecteur:
                 if et is None or not et.fini:
                     raise ValueError("étalonnage pas terminé")
                 g = et.signature()
+                if not essais_reguliers(g):
+                    raise ValueError("les essais sont trop différents entre eux, recommence l'étalonnage")
                 valeurs = (et.capteur, et.nom, g["saut_on"], g["saut_off"], g["pic"], g["ecart"])
                 with self.cx:
                     if et.equipement is None:
@@ -804,7 +812,7 @@ class Detecteur:
         if et.fini:
             g = et.signature()
             res["signature"] = g
-            res["stable"] = g["ecart"] <= max(TOLERANCE_MIN_A, 0.15 * g["saut_on"])
+            res["stable"] = essais_reguliers(g)
             res["semblables"] = self._semblables({**g, "capteur": et.capteur}, et.equipement)
         return res
 
