@@ -211,7 +211,7 @@ aucune bibliothèque chargée depuis internet. Il lit uniquement l'API ci-dessus
 
 | Vue | Contenu |
 | --- | --- |
-| **En direct** | Puissance et courant de chaque voie, total, tension, état du boîtier ; mise à jour toutes les 10 s |
+| **En direct** | Voyant de chaque appareil enregistré (vert : en marche) ; puissance et courant de chaque voie, total, tension, état du boîtier ; mise à jour toutes les 10 s |
 | **Journée** | Choix du jour ; énergie heure par heure par voie (barres empilées, heures creuses grisées), courbe de puissance minute, tableau HP/HC, part et pointe par voie |
 | **Historique** | 7 jours, 30 jours, 90 jours ou 1 an ; énergie par jour et par voie, répartition HP/HC, repères (voie la plus consommatrice, jour record, projection annuelle, talon de veille de la veille) |
 | **Réglages** | **Renommer les pinces** (le nom choisi remplace celui du firmware partout, sans reflasher l'ESP32), contrat (heures creuses, prix), état du service |
@@ -477,6 +477,10 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
 - Passage à 8 voies (ESP32-S3 ou ATM90E32) après le test.
 
 ## Journal des changements
+
+- **Collecteur 0.5.4 (28/12/2026)** : un voyant par appareil enregistré, dans « Mes appareils » et dans la vue
+  « En direct » du site : vert en marche, éteint à l'arrêt, orange si l'appli hésite, bleu en pause. Aucun voyant ne
+  reste vert si le capteur ne répond plus. La base n'est pas modifiée.
 
 - **Collecteur 0.5.1 (28/12/2026)** : d'après les premières vraies mesures, un nouvel appareil n'est plus montré
   « en marche » si le courant total ne le permet pas ; les petits sauts (moins de 1 A) et les cas rares sont repliés.

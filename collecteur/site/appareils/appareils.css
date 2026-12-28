@@ -6,5 +6,14 @@
 .plus { background: none; border: 0; padding: 0; color: var(--accent); }
 #arretes .nom { color: var(--texte-2); }
 #en-marche .nom { font-size: 18px; }
+/* voyant d'un appareil enregistré : vert = en marche, cercle vide = arrêté, orange = pas sûr, bleu = pause */
+.voyant { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--texte-2); flex: none; align-self: center; }
+.voyant.v-marche { background: var(--ok); border-color: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
+.voyant.v-incertain { background: var(--alerte); border-color: var(--alerte); }
+.voyant.v-pause { background: var(--accent); border-color: var(--accent); }
+.voie:has(.voyant) .sous { padding-left: 24px; }
+.perime .voyant { background: none; border-color: var(--texte-2); box-shadow: none; }
+.perime .texte-marche { color: var(--texte-2); }
+.perime .texte-marche::after { content: " ?"; }
 /* capteur silencieux ou collecteur injoignable : états grisés, ce sont les derniers connus */
 .perime #en-marche, .perime #incertains, .perime #arretes, .perime #nouveaux { opacity: .5; }

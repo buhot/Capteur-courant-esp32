@@ -11,6 +11,7 @@ const etat = {
   jour: null,         // AAAA-MM-JJ affiché dans la vue Journée
   periode: 30,
   minuteurDirect: null,
+  minuteurVoyants: null,
 };
 
 // ---------------------------------------------------------------------------
@@ -291,6 +292,36 @@ async function vueDirect() {
     + "Mise à jour toutes les 10 secondes.";
 }
 
+// Voyants des appareils enregistrés (calcul fait par detecteur.py). Sans mesure récente, aucun ne reste allumé.
+const ETATS = { marche: "En marche", arret: "Arrêté", pause: "En pause (cycle)", incertain: "Incertain", inconnu: "État inconnu" };
+async function voyants() {
+  let r;
+  try { r = await api("/api/equipements", { cache: "no-store" }); } catch {
+    document.querySelectorAll("#voyants li").forEach((li) => {
+      li.firstChild.className = "voyant"; li.lastChild.textContent = ETATS.inconnu;
+    });
+    $("note-voyants").textContent = "Collecteur injoignable.";
+    return;
+  }
+  const direct = new Set(r.capteurs.filter((c) => c.age <= 10).map((c) => c.id));
+  const enDoute = new Set(r.doutes.flatMap((d) => d.candidats));
+  const noms = new Map(r.equipements.map((e) => [e.id, e.nom]));
+  const lignes = [
+    ...r.doutes.map((d) => ({ nom: d.candidats.map((i) => noms.get(i)).filter(Boolean).join(" ou "),
+      capteur: d.capteur, etat: "incertain", texte: "L'un des deux en marche", nb: d.candidats.length })),
+    ...r.equipements.filter((e) => !(e.etat === "incertain" && enDoute.has(e.id))),
+  ];
+  $("carte-appareils").hidden = !lignes.length;
+  $("voyants").replaceChildren(...lignes.map((e) => {
+    const sur = direct.has(e.capteur);
+    return el("li", {},
+      el("span", { class: `voyant v-${sur ? e.etat : "inconnu"}` }),
+      el("span", { class: "nom" }, e.nom),
+      el("span", { class: "etat" }, !sur ? ETATS.inconnu : e.nb > 2 ? "L'un d'eux en marche" : e.texte || ETATS[e.etat]));
+  }));
+  $("note-voyants").textContent = lignes.every((e) => direct.has(e.capteur)) ? "" : "Le capteur ne répond plus.";
+}
+
 // ---------------------------------------------------------------------------
 //  Vue « Journée »
 // ---------------------------------------------------------------------------
@@ -488,6 +519,8 @@ async function afficher() {
   for (const k of Object.keys(VUES)) $(`vue-${k}`).hidden = k !== nom;
   document.querySelectorAll(".onglets a").forEach((a) => a.classList.toggle("actif", a.dataset.vue === nom));
   clearInterval(etat.minuteurDirect);
+  clearInterval(etat.minuteurVoyants);
+  if (nom === "direct") { voyants(); etat.minuteurVoyants = setInterval(voyants, 3000); }
   if (nom === "direct") etat.minuteurDirect = setInterval(() => vueDirect().then(() => afficherErreur(null), afficherErreur), 10000);
   try {
     await VUES[nom]();

@@ -121,7 +121,7 @@ function ligneAppareil(e) {
   const cle = `e${e.id}`;
   return el("li", { class: "voie" },
     el("button", { type: "button", class: "ligne pleine", "aria-expanded": String(ouvert === cle), onclick: basculer(cle) },
-      el("span", { class: `pastille etat-${e.etat}` }),
+      el("span", { class: `voyant v-${e.etat}` }),
       el("span", { class: "nom" }, e.nom),
       el("span", { class: `etat texte-${e.etat}` }, ETATS[e.etat])),
     el("div", { class: "sous" }, `${duree(e.depuis)} · ${f1.format(e.saut_on)} A`
@@ -134,7 +134,7 @@ function ligneDoute(d) {
   const possibles = d.candidats.map((id) => donnees.equipements.find((e) => e.id === id)).filter(Boolean);
   return el("li", { class: "voie" },
     el("div", { class: "ligne" },
-      el("span", { class: "pastille etat-marche" }),
+      el("span", { class: "voyant v-incertain" }),
       el("span", { class: "nom" }, possibles.map((e) => e.nom).join(" ou ")),
       el("span", { class: "etat texte-marche" }, ETATS.marche)),
     el("div", { class: "sous" }, `${duree(d.depuis)} · ${f1.format(d.saut)} A · l'appli tranchera à l'arrêt, ou dis-le-lui :`),
