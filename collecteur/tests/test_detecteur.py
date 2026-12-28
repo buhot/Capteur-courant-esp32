@@ -218,6 +218,24 @@ class TestNouveauxAppareils(unittest.TestCase):
             self.b.d.agir_nouveau({"action": "rattacher", "id": self.nouveaux()[0]["id"],
                                    "equipement": self.b.id("Bouilloire")})
 
+    def test_en_marche_impossible_au_dela_du_courant_total(self):
+        """Arrêts manqués (mesurés chez Vincent le 28/12/2026) : 2,5 A au total, 9,7 A « en marche »."""
+        for nom in ("Four", "Radiateur"):
+            self.b.m.allumer(nom); self.b.tourner(10)
+        for _ in range(400):                                     # les arrêts passent pour une dérive
+            for nom in ("Four", "Radiateur"):
+                self.b.m.eteindre(nom)
+            self.b.m.fond = max(2.5, self.b.m.fond + (14.9 if self.b.m.fond == 1.5 else -0.05))
+            self.b.tourner(1)
+        self.assertEqual([g["marche"] for g in self.nouveaux()], [False, False])
+
+    def test_petits_sauts_replies(self):
+        for _ in range(3):
+            self.b.usage("Four")
+            self.b.m.fond += 0.6; self.b.tourner(30); self.b.m.fond -= 0.6; self.b.tourner(10)
+        self.b.tourner(700)
+        self.assertEqual([(round(g["saut_on"]), g["principal"]) for g in self.nouveaux()], [(11, True), (1, False)])
+
     def test_nomme_apres_une_coupure_reste_incertain(self):
         self.b.m.allumer("Four"); self.b.tourner(10)
         self.b.t += 60; self.b.tourner(5)

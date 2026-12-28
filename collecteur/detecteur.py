@@ -39,6 +39,8 @@ TENSION_NOMINALE = 226.0    # pas de tension mesurée : watts estimés (valeur d
 HISTORIQUE_S = 3600         # mesures gardées en mémoire pour la courbe
 NOUVEAUX_JOURS = 30         # sauts inconnus examinés pour proposer de nouveaux appareils
 NOUVEAUX_MAX = 500          # et jamais plus que ce nombre d'événements
+NOUVEAU_RECENT_S = 600      # un appareil inconnu vu depuis moins longtemps est mis en avant
+PETIT_A = 1.0               # en dessous, un saut inconnu est rarement un appareil à nommer
 RATTACHER_MAX = 0.30        # écart relatif maximal pour rattacher un groupe à un appareil connu
 
 MARCHE, ARRET, INCERTAIN = "marche", "arret", "incertain"
@@ -630,19 +632,32 @@ class Detecteur:
                     "nouveaux": self._resume_nouveaux(maintenant)}
 
     def _resume_nouveaux(self, maintenant: float) -> list[dict]:
-        """Groupes à proposer : vus au moins deux fois, ou une seule fois dans la dernière heure."""
+        """Groupes à proposer : vus au moins deux fois, ou une seule fois dans la dernière heure.
+
+        Un arrêt peut échapper au suivi : on ne montre « en marche » que des groupes, du plus
+        récent au plus ancien, dont les courants réunis tiennent dans le courant total.
+        """
         res = []
-        for g in self._nouveaux():
+        reste = {c: s.niveau or 0.0 for c, s in self.suivis.items()}
+        for g in sorted(self._nouveaux(), key=lambda g: -g.dernier["ts"]):
             if g.ignore or (len(g.departs) < 2 and maintenant - g.dernier["ts"] > 3600):
                 continue
             suivi = self.suivis.get(g.capteur)
+            on = g.saut_on
+            marche = (g.tourne and suivi is not None and g.dernier["ts"] >= int(suivi.continu_depuis)
+                      and on <= reste[g.capteur] + tolerance(on, 0.0))
+            if marche:
+                reste[g.capteur] -= on
+            recent = maintenant - g.dernier["ts"] < NOUVEAU_RECENT_S
             res.append({"id": g.departs[-1]["id"], "capteur": g.capteur, "saut_on": g.saut_on, "pic": g.pic,
                         "vus": len(g.departs), "dernier": g.departs[-1]["ts"],
-                        "marche": g.tourne and suivi is not None and g.dernier["ts"] >= int(suivi.continu_depuis),
+                        "marche": marche,
+                        # les petits sauts et les cas rares sont repliés dans l'appli
+                        "principal": recent or (on >= PETIT_A and len(g.departs) >= 3),
                         "proches": [i for i in self._du_capteur(g.capteur)
                                     if abs(self.equipements[i]["saut_on"] - g.saut_on)
                                     <= RATTACHER_MAX * self.equipements[i]["saut_on"]]})
-        return sorted(res, key=lambda g: (not g["marche"], -g["dernier"]))[:10]
+        return sorted(res, key=lambda g: (not g["principal"], not g["marche"], -g["vus"]))[:30]
 
     def _a_tourne(self, ident: int) -> bool:
         return self.cx.execute("SELECT 1 FROM evenements WHERE equipement=? LIMIT 1", (ident,)).fetchone() is not None

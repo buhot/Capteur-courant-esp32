@@ -9,7 +9,7 @@ const f1 = nf(1), f2 = nf(2);
 const ETATS = { marche: "En marche", arret: "Arrêté", pause: "En pause (cycle)", incertain: "Incertain" };
 const IDEES = ["Four", "Bouilloire", "Chauffe-eau", "Lave-linge", "Lave-vaisselle", "Sèche-linge", "Micro-ondes", "Radiateur"];
 
-let donnees = null, capteur = "", minuteur = null, ouvert = null;   // ouvert : ligne dépliée
+let donnees = null, capteur = "", minuteur = null, ouvert = null, toutVoir = false;   // ouvert : ligne dépliée
 
 function el(tag, attrs = {}, ...enfants) {
   const e = document.createElement(tag);
@@ -162,7 +162,8 @@ function formulaireNouveau(g) {
 }
 
 function afficherNouveaux() {
-  const liste = donnees.nouveaux.filter((g) => g.capteur === capteur);
+  const tous = donnees.nouveaux.filter((g) => g.capteur === capteur), autres = tous.filter((g) => !g.principal);
+  const liste = toutVoir || autres.length === tous.length ? tous : tous.filter((g) => g.principal);
   $("bloc-nouveaux").hidden = !liste.length || !!donnees.etalonnage;
   $("nouveaux").replaceChildren(...liste.map((g) => {
     const cle = `n${g.id}`;
@@ -174,6 +175,10 @@ function afficherNouveaux() {
       el("div", { class: "sous" }, `${g.marche ? "En marche" : "Arrêté"} · ${g.vus > 1 ? `vu ${g.vus} fois, la dernière :` : "vu une fois :"} ${heure(g.dernier)}`),
       ouvert === cle ? formulaireNouveau(g) : null);
   }));
+  if (autres.length && autres.length < tous.length) {
+    $("nouveaux").append(el("li", {}, bouton(toutVoir ? "Masquer les petits et les rares" : `Voir ${autres.length} autres, petits ou rares`,
+      () => { toutVoir = !toutVoir; vus.nouveaux = null; afficher(); }, "discret")));
+  }
 }
 
 function afficherEvenements() {

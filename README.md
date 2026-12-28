@@ -478,6 +478,9 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
 
 ## Journal des changements
 
+- **Collecteur 0.5.1 (28/12/2026)** : d'après les premières vraies mesures, un nouvel appareil n'est plus montré
+  « en marche » si le courant total ne le permet pas ; les petits sauts (moins de 1 A) et les cas rares sont repliés.
+
 - **Collecteur 0.5.0 + appli « Mes appareils » 0.1 (27/12/2026)** : nouvelle appli installable sur `/appareils/` ;
   les sauts de courant inconnus sont regroupés et proposés à l'identification (`nouveaux` dans `/api/equipements`,
   `POST /api/nouveaux`) ; état d'un appareil corrigeable à la main. `/app/appareils.html` y renvoie.
