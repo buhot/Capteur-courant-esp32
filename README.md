@@ -264,18 +264,19 @@ En HTTP (cas du VPN), le téléphone crée un raccourci : l'appli marche mais Ch
 sa barre d'adresse, et le mode hors ligne (service worker `sw.js`) reste inactif, car les navigateurs
 ne l'autorisent qu'en HTTPS. Les mesures ne sont jamais mises en cache : elles viennent toujours du collecteur.
 
-**Logo.** L'icône est le logo « Rubriques Domotique » fourni par Vincent (21/12/2026), dans
-`collecteur/site/app/icones/` :
+**Logo.** L'icône est la maison dorée avec jauge et éclair fournie par Vincent (28/12/2026). Elle ne contient pas de
+texte : le titre « Rubriques compteur » est écrit à côté, dans l'en-tête du site et de l'appli. Le nom sous l'icône du
+téléphone reste « Ma conso ». Fichiers dans `collecteur/site/app/icones/` :
 
 | Fichier | Usage |
 | --- | --- |
 | `icone-192.png`, `icone-512.png` | Logo entier, coins transparents (Android) ; `icone-192.png` sert aussi de logo en haut du site et de l'appli |
-| `icone-180.png` | iPhone : même logo sans transparence, car iOS arrondit lui-même les coins |
+| `icone-180.png` | iPhone : même logo sans transparence, coins remplis en doré, car iOS arrondit lui-même les coins |
 | `icone-maskable-512.png` | Android qui découpe l'icône en rond : sans le cadre doré, fond prolongé jusqu'aux bords, logo dans la zone sûre (cercle de 80 %) |
 | `icone.svg` | Onglet du navigateur (site et appli) : le logo en PNG 256 px intégré (pas un tracé vectoriel) |
 
 Pour changer de logo, remplacer ces cinq fichiers sous les mêmes noms, puis changer `CACHE` dans `sw.js`
-(`ma-conso-v2`, `v3`…) pour renouveler le cache hors ligne. Un téléphone où l'appli est déjà sur l'écran
+(`ma-conso-v3`, `v4`…) pour renouveler le cache hors ligne. Un téléphone où l'appli est déjà sur l'écran
 d'accueil peut garder l'ancienne icône : la supprimer puis l'ajouter de nouveau.
 
 ### Accès depuis l'extérieur : VPN WireGuard de la Freebox (choix du 20/12/2026)
@@ -472,6 +473,11 @@ Tests : `cd cloud && npm test` (heures creuses, changement d'heure, calcul de l'
 - Passage à 8 voies (ESP32-S3 ou ATM90E32) après le test.
 
 ## Journal des changements
+
+- **Logo « Rubriques compteur » (28/12/2026)** : maison dorée avec jauge et éclair à la place du logo « Rubriques
+  Domotique », dans toutes les tailles d'icône ; titre « Rubriques compteur » à côté du logo en haut du site et de
+  l'appli, avec « Consommation électrique » ou « Ma conso » en dessous ; cache de l'appli `ma-conso-v3`.
+  Le collecteur, le service cloud et le firmware ne changent pas.
 
 - **Logo de l'appli (21/12/2026)** : logo « Rubriques Domotique » à la place de l'éclair provisoire, dans toutes
   les tailles d'icône et en haut des pages du site et de l'appli ; manifeste demandé avec la session, pour être

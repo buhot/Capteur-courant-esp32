@@ -31,7 +31,8 @@ body {
 }
 .logo { flex: none; }
 .titres { flex: 1; min-width: 0; }
-h1 { font-size: 18px; margin: 0; }
+h1 { font-size: 18px; line-height: 1.2; margin: 0; }
+.nom-appli { margin: 0; font-size: 13px; font-weight: 600; }
 .statut { margin: 0; font-size: 13px; color: var(--texte-2); }
 .statut::before {
   content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
