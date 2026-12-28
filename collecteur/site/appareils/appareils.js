@@ -129,12 +129,28 @@ function ligneAppareil(e) {
     ouvert === cle ? el("div", { id: "reglages", class: "actions" }, reglages(e)) : null);
 }
 
+// un seul appareil tourne, mais plusieurs conviennent : une ligne, un bouton pour chacun
+function ligneDoute(d) {
+  const possibles = d.candidats.map((id) => donnees.equipements.find((e) => e.id === id)).filter(Boolean);
+  return el("li", { class: "voie" },
+    el("div", { class: "ligne" },
+      el("span", { class: "pastille etat-marche" }),
+      el("span", { class: "nom" }, possibles.map((e) => e.nom).join(" ou ")),
+      el("span", { class: "etat texte-marche" }, ETATS.marche)),
+    el("div", { class: "sous" }, `${duree(d.depuis)} · ${f1.format(d.saut)} A · l'appli tranchera à l'arrêt, ou dis-le-lui :`),
+    el("div", { class: "actions" }, ...possibles.map((e) =>
+      bouton(e.nom, () => agir("/api/evenements", { id: d.id, equipement: e.id }), "discret"))));
+}
+
 function afficherAppareils() {
+  const doutes = donnees.doutes.filter((d) => d.capteur === capteur);
+  const enDoute = new Set(doutes.flatMap((d) => d.candidats));      // déjà montrés dans « En marche »
   const liste = donnees.equipements.filter((e) => e.capteur === capteur);
   const marche = liste.filter((e) => e.etat === "marche" || e.etat === "pause");
-  const incertains = liste.filter((e) => e.etat === "incertain"), arretes = liste.filter((e) => e.etat === "arret");
-  $("t-marche").textContent = marche.length ? `En marche (${marche.length})` : "En marche";
-  $("en-marche").replaceChildren(...(marche.length ? marche.map(ligneAppareil)
+  const incertains = liste.filter((e) => e.etat === "incertain" && !enDoute.has(e.id));
+  const arretes = liste.filter((e) => e.etat === "arret");
+  $("t-marche").textContent = marche.length + doutes.length ? `En marche (${marche.length + doutes.length})` : "En marche";
+  $("en-marche").replaceChildren(...(marche.length + doutes.length ? [...doutes.map(ligneDoute), ...marche.map(ligneAppareil)]
     : [el("li", { class: "sous" }, liste.length ? "Aucun appareil connu ne tourne en ce moment."
       : "Aucun appareil enregistré pour l'instant.")]));
   $("bloc-incertains").hidden = !incertains.length;
@@ -215,7 +231,7 @@ function afficher() {
   siChange("guide", donnees.etalonnage, afficherGuide);
   // ne pas effacer une saisie ou une confirmation en cours
   if (ouvert === null || !document.querySelector("#reglages input, [data-sur]")) {
-    siChange("appareils", [donnees.equipements, Math.floor(donnees.maintenant / 60)], afficherAppareils);
+    siChange("appareils", [donnees.equipements, donnees.doutes, Math.floor(donnees.maintenant / 60)], afficherAppareils);
   }
   // un formulaire ouvert reste tel quel tant que l'utilisateur ne le ferme pas
   const saisie = ouvert && ouvert[0] === "n" && document.querySelector("#nouveaux form");

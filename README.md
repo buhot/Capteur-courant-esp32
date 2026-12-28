@@ -546,7 +546,7 @@ ligne reste inactif (comme pour « Ma conso ») : l'appli a de toute façon beso
 | Bloc | Contenu |
 | --- | --- |
 | **Nouveaux, à identifier** | Sauts de courant inconnus regroupés par ressemblance : leur donner un nom, les rattacher à un appareil proche (30 % d'écart au plus) ou ne plus les proposer |
-| **En marche**, **À vérifier**, **Arrêtés** | État de chaque appareil ; un appui permet de corriger l'état, renommer, refaire l'étalonnage ou supprimer |
+| **En marche**, **À vérifier**, **Arrêtés** | État de chaque appareil ; un appui permet de corriger l'état, renommer, refaire l'étalonnage ou supprimer. Si plusieurs appareils conviennent : « Bouilloire ou Four », avec un bouton pour choisir |
 | **Ajouter un appareil** | Étalonnage guidé en trois essais, plus précis qu'un nom donné après un seul démarrage |
 | **Démarrages et arrêts** | Historique, avec correction de l'appareil reconnu |
 
