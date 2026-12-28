@@ -41,7 +41,9 @@ body {
   position: sticky; top: 0; z-index: 2;
 }
 .entete .logo { flex: none; }
-.entete h1 { font-size: 18px; margin: 0; flex: 1 1 0; min-width: 160px; }
+.entete .titres { flex: 1 1 0; min-width: 160px; }
+.entete h1 { font-size: 20px; line-height: 1.2; margin: 0; }
+.entete .accroche { margin: 2px 0 0; font-size: 13px; color: var(--texte-2); }
 .choix-appareil { color: var(--texte-2); font-size: 13px; display: flex; gap: 6px; align-items: center; }
 .onglets { display: flex; gap: 4px; width: 100%; overflow-x: auto; }
 .onglets a {
