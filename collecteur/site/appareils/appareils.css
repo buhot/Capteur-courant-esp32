@@ -11,6 +11,7 @@
 .voyant.v-marche { background: var(--ok); border-color: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
 .voyant.v-incertain { background: var(--alerte); border-color: var(--alerte); }
 .voyant.v-pause { background: var(--accent); border-color: var(--accent); }
+.voie .ligne:has(.voyant) { align-items: center; }
 .voie:has(.voyant) .sous { padding-left: 24px; }
 .perime .voyant { background: none; border-color: var(--texte-2); box-shadow: none; }
 .perime .texte-marche { color: var(--texte-2); }
