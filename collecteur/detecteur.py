@@ -31,7 +31,8 @@ TOLERANCE = 0.10            # écart relatif accepté avec la signature
 TOLERANCE_MIN_A = 0.25      # et jamais moins que cette valeur
 AMBIGU = 0.35               # deux candidats plus proches que cela : « incertain »
 FENETRE = 3                 # nombre de mesures pour juger que le courant est stable
-COUPURE_S = 15              # sans mesure pendant ce temps, on repart de zéro
+COUPURE_S = 60              # sans mesure pendant ce temps, on repart de zéro
+AGE_MAX_S = 300             # mesure gardée en réserve par le capteur : retard accepté
 INSTABLE_MAX_S = 60         # au-delà, on accepte le niveau du moment
 ESSAIS = 3                  # essais demandés pendant l'étalonnage
 SILENCE_S = 10              # sans mesure depuis ce temps, le courant affiché n'est plus valable
@@ -98,8 +99,9 @@ class Suivi:
         self.debut: float | None = None                     # début de la marche en cours
         self.pic = 0.0
         self.dernier_ts = 0.0
-        self.boot = self.seq = None
+        self.boot, self.seq = None, -1
         self.ecretage_ts = 0.0
+        self.liaison: dict = {}                             # Wi-Fi et coupures, d'après le capteur
         self.continu_depuis = 0.0                           # début des mesures sans coupure
 
     def repartir(self) -> None:
@@ -294,18 +296,24 @@ class Detecteur:
             msg = json.loads(charge)
             i = float(msg["i"])
             pic = float(msg.get("max", i))
-            boot, seq = msg.get("boot"), msg.get("seq")
+            boot, seq = msg.get("boot"), int(msg.get("seq", -1))
+            age = float(msg.get("age", 0))                  # secondes passées dans la réserve
+            if not 0 <= age <= AGE_MAX_S:
+                raise ValueError("âge hors limites")
             if not (0 <= i < 1000 and 0 <= pic < 1000):
                 raise ValueError("courant hors limites")
         except (ValueError, KeyError, TypeError, AttributeError):
             with self.verrou:
                 self.nb_rejets += 1
             return
-        ts = self.horloge()
+        ts = self.horloge() - age
         with self.verrou:
             suivi = self.suivis.setdefault(capteur, Suivi())
-            if seq is not None and boot == suivi.boot and seq == suivi.seq:
-                return                                          # message reçu deux fois
+            if boot == suivi.boot and 0 <= seq <= suivi.seq:
+                return                                          # déjà reçu (renvoi après une coupure)
+            ts = max(ts, suivi.dernier_ts)                      # l'ordre des mesures est gardé
+            if "rssi" in msg:
+                suivi.liaison = {c: msg.get(c) for c in ("fw", "rssi", "coupures", "raison", "perdues")}
             if suivi.dernier_ts and (ts - suivi.dernier_ts > COUPURE_S or boot != suivi.boot):
                 # des démarrages ont pu nous échapper : ce qui tournait devient incertain
                 suivi.repartir()
@@ -614,7 +622,7 @@ class Detecteur:
         maintenant = self.horloge()
         with self.verrou:
             capteurs = [{"id": c, "age": maintenant - s.dernier_ts, "i": s.points[-1][1],
-                         "stable": s.stable,
+                         "stable": s.stable, "liaison": s.liaison,
                          "ecretage": bool(s.ecretage_ts) and maintenant - s.ecretage_ts < 86400}
                         for c, s in sorted(self.suivis.items()) if s.points]
             equipements = []

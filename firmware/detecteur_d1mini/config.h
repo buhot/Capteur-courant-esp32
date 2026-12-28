@@ -16,11 +16,14 @@
 #define ICAL_DEFAUT      29.0f        // A par volt
 #define TENSION_ESTIMEE  226.0f       // V, pour les watts affichés (valeur de l'ancien programme)
 
-// Une seconde = 4 fenêtres de 200 ms (10 périodes du secteur). On envoie la médiane,
+// Une seconde = 4 fenêtres de 100 ms (5 périodes du secteur) espacées de 250 ms : le reste du
+// temps est laissé au Wi-Fi, que les lectures serrées de A0 perturbent. On envoie la médiane,
 // insensible à une lecture parasitée par le Wi-Fi, et la plus forte fenêtre (pic de démarrage).
 #define NB_FENETRES      4
-#define FENETRE_US       200000UL
-#define PERIODE_ECH_US   700          // trop rapide, la lecture de A0 perturbe le Wi-Fi
+#define FENETRE_US       100000UL
+#define PERIODE_ECH_US   900
+#define RESERVE_S        180          // mesures gardées pendant une coupure du Wi-Fi, renvoyées ensuite
+#define RENVOI           5            // dernières mesures renvoyées après une coupure (doublons ignorés)
 #define SEUIL_BRUIT      1.2f
 
 #define MQTT_PORT        1883

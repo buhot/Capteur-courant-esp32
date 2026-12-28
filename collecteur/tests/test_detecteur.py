@@ -111,13 +111,30 @@ class TestDetection(unittest.TestCase):
     def test_coupure_rend_incertain_puis_arret_si_courant_faible(self):
         self.b.etalonner("Four")
         self.b.m.allumer("Four"); self.b.tourner(10)
-        self.b.t += 60
+        self.b.t += 90
         self.b.tourner(1)
         self.assertEqual(self.b.etats()["Four"], "incertain")
-        self.b.t += 60
+        self.b.t += 90
         self.b.m.eteindre("Four")
         self.b.tourner(5)
         self.assertEqual(self.b.etats()["Four"], "arret")
+
+    def test_reserve_renvoyee_apres_une_coupure(self):
+        """20 s sans liaison : les mesures arrivent en retard, avec leur âge, et rien n'est perdu."""
+        self.b.etalonner("Four")
+        envois, vrai = [], self.b.d.traiter
+        self.b.d.traiter = lambda capteur, charge: envois.append((self.b.t, json.loads(charge)))
+        self.b.m.allumer("Four"); self.b.tourner(10)
+        self.b.m.eteindre("Four"); self.b.tourner(10)
+        self.b.d.traiter = vrai
+        nb = self.b.d.cx.execute("SELECT count(*) FROM evenements").fetchone()[0]
+        for ts, msg in envois[:3] + envois:                     # les premières sont renvoyées deux fois
+            vrai("maison", json.dumps({**msg, "age": self.b.t - ts, "rssi": -80, "coupures": 1}).encode())
+        sauts = self.b.derniers(5)
+        self.assertEqual(self.b.d.cx.execute("SELECT count(*) FROM evenements").fetchone()[0], nb + 2)
+        self.assertEqual([s["statut"] for s in sauts[:2]], ["reconnu", "reconnu"])
+        self.assertAlmostEqual(sauts[0]["ts"] - sauts[1]["ts"], 10, delta=1)
+        self.assertEqual(self.b.d.resume()["capteurs"][0]["liaison"]["coupures"], 1)
 
     def test_appareil_a_cycles_en_pause(self):
         self.b.etalonner("Four")

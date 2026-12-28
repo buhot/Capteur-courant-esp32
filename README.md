@@ -578,8 +578,15 @@ Avec `OTA_MDP` rempli, les mises à jour suivantes se font par Wi-Fi, sans resso
 
 ### Message envoyé chaque seconde
 
-`{"fw":"0.2.1","boot":123,"seq":42,"i":8.702,"max":8.810,"ecr":0}` : `i` courant médian de la seconde,
-`max` plus forte fenêtre de 200 ms (pic de démarrage), `ecr` = 1 si la pince ou l'entrée sature.
+`{"fw":"0.3.0","boot":123,"seq":42,"i":8.702,"max":8.810,"ecr":0,"age":0.1,"rssi":-67,"coupures":0,"raison":0,"perdues":0}`
+
+- `i` courant médian de la seconde, `max` plus forte fenêtre de 100 ms (pic de démarrage), `ecr` = 1 si la pince
+  ou l'entrée sature.
+- `age` : retard en secondes. Pendant une coupure du Wi-Fi, le D1 mini garde jusqu'à 3 minutes de mesures et les
+  renvoie ensuite ; le collecteur les remet à leur heure et ignore les doublons (`seq`).
+- `rssi` force du Wi-Fi (vers -60 : bonne ; sous -80 : faible), `coupures` depuis le démarrage, `raison` code
+  ESP8266 de la dernière (200 : signal perdu), `perdues` mesures jamais envoyées. Visibles dans `/api/equipements`,
+  rubrique `capteurs[].liaison`.
 
 ### Courant total pour l'ampèremètre et les autres montages
 
@@ -616,7 +623,7 @@ Commencer avec l'aiguille **démontée**, pour ne pas la forcer contre une buté
 - Deux appareils de même courant et de même pic restent « incertains » ; on corrige dans l'historique.
 - Deux démarrages à moins de 3 secondes d'intervalle comptent pour une seule marche.
 - Sans tension mesurée, les courants d'un moteur et d'une résistance ne s'additionnent pas exactement.
-- Après une coupure de plus de 15 s, les appareils deviennent « incertains » jusqu'au prochain indice.
+- Après plus de 60 s sans aucune mesure, même en retard, les appareils deviennent « incertains » jusqu'au prochain indice.
 
 ### Essayer et tester
 

@@ -32,7 +32,7 @@
   #include "secrets.example.h"
 #endif
 
-#define VERSION_FW "0.2.1"
+#define VERSION_FW "0.3.0"
 
 struct Reglages { uint32_t marque; float ical, bruit; };
 const uint32_t MARQUE = 0xDE7EC701;
@@ -41,7 +41,16 @@ Reglages reglages;
 WiFiClient clientWifi;
 PubSubClient mqtt(clientWifi);
 char sujet[48];
-uint32_t numeroDemarrage, sequence = 0, dernierEssaiMqtt = 0;
+uint32_t numeroDemarrage, dernierEssaiMqtt = 0;
+
+// Réserve : chaque mesure y passe, et n'en sort qu'une fois confiée au réseau.
+struct Mesure { uint32_t ms; float i, pic; bool ecr; };
+Mesure reserve[RESERVE_S];
+uint32_t nbMesures = 0, nbEnvoyees = 0, nbPerdues = 0;   // numéros de la prochaine à écrire / à envoyer
+volatile uint32_t coupuresWifi = 0;
+volatile int raisonWifi = 0;                             // code ESP8266 : 200 = signal perdu
+volatile bool wifiEtabli = false;
+WiFiEventHandler surCoupure, surConnexion;
 float courant = 0, pic = 0, courantBrut = 0;
 int brutMin = 0, brutMax = 0;
 bool ecretage = false, otaPret = false;
@@ -61,7 +70,9 @@ void mesurerUneSeconde() {
   float valeurs[NB_FENETRES];
   brutMin = 1023; brutMax = 0; ecretage = false;
   const float ampereParPoint = VOLTS_PLEINE_ECHELLE / 1023.0f * reglages.ical;
+  const uint32_t debut = millis();
   for (int f = 0; f < NB_FENETRES; f++) {
+    while (millis() - debut < f * (1000UL / NB_FENETRES)) { servirReseau(); delay(2); }
     Fenetre fenetre;
     const uint32_t t0 = micros();
     uint32_t prochain = t0;
@@ -134,18 +145,36 @@ void gererReseau() {
     ArduinoOTA.begin();
     otaPret = true;
   }
-  if (mqtt.connected() || (dernierEssaiMqtt && millis() - dernierEssaiMqtt < 15000)) return;
+  if (mqtt.connected() || (dernierEssaiMqtt && millis() - dernierEssaiMqtt < 3000)) return;
   dernierEssaiMqtt = millis();
-  if (mqtt.connect("detecteur-" DEVICE_ID, MQTT_UTIL, MQTT_MDP)) Serial.println("[mqtt] connecte");
-  else Serial.printf("[mqtt] echec, code %d\n", mqtt.state());
+  if (mqtt.connect("detecteur-" DEVICE_ID, MQTT_UTIL, MQTT_MDP)) {
+    Serial.println("[mqtt] connecte");
+    // les toutes dernières mesures d'avant la coupure ont pu se perdre en route : on les renvoie
+    const uint32_t enReserve = min(nbMesures, (uint32_t)RESERVE_S);
+    nbEnvoyees = max(nbEnvoyees > RENVOI ? nbEnvoyees - RENVOI : 0, nbMesures - enReserve);
+  } else {
+    Serial.printf("[mqtt] echec, code %d\n", mqtt.state());
+  }
+}
+
+void garder() {
+  reserve[nbMesures % RESERVE_S] = { millis(), courant, pic, ecretage };
+  nbMesures++;
+  if (nbMesures - nbEnvoyees > RESERVE_S) { nbEnvoyees++; nbPerdues++; }   // réserve pleine
 }
 
 void envoyer() {
-  if (!mqtt.connected()) return;
-  char msg[160];
-  snprintf(msg, sizeof(msg), "{\"fw\":\"%s\",\"boot\":%u,\"seq\":%u,\"i\":%.3f,\"max\":%.3f,\"ecr\":%d}",
-           VERSION_FW, numeroDemarrage, ++sequence, courant, pic, ecretage ? 1 : 0);
-  mqtt.publish(sujet, msg);
+  char msg[220];
+  for (int k = 0; k < 10 && nbEnvoyees != nbMesures && mqtt.connected(); k++) {
+    const Mesure &m = reserve[nbEnvoyees % RESERVE_S];
+    snprintf(msg, sizeof(msg),
+             "{\"fw\":\"%s\",\"boot\":%u,\"seq\":%u,\"i\":%.3f,\"max\":%.3f,\"ecr\":%d,\"age\":%.1f,"
+             "\"rssi\":%d,\"coupures\":%u,\"raison\":%d,\"perdues\":%u}",
+             VERSION_FW, numeroDemarrage, nbEnvoyees, m.i, m.pic, m.ecr ? 1 : 0, (millis() - m.ms) / 1000.0f,
+             WiFi.RSSI(), coupuresWifi, raisonWifi, nbPerdues);
+    if (!mqtt.publish(sujet, msg)) return;                 // gardée pour le prochain essai
+    nbEnvoyees++;
+  }
 }
 
 // -- moniteur série ----------------------------------------------------------------
@@ -153,6 +182,8 @@ void etat() {
   Serial.printf("detecteur %s | %.3f A (brut %.3f) | pic %.3f A\n", VERSION_FW, courant, courantBrut, pic);
   Serial.printf("ical %.3f A/V | bruit %.3f A | A0 de %d a %d sur 1023%s\n", reglages.ical, reglages.bruit,
                 brutMin, brutMax, ecretage ? " : SIGNAL AU MAXIMUM" : "");
+  Serial.printf("coupures du wifi : %u (derniere raison %d) | en attente %u | perdues %u\n", coupuresWifi,
+                raisonWifi, nbMesures - nbEnvoyees, nbPerdues);
   Serial.printf("wifi %s (%d dBm) | mqtt %s\n", WiFi.status() == WL_CONNECTED ? "ok" : "non", WiFi.RSSI(),
                 mqtt.connected() ? "ok" : "non");
 }
@@ -194,20 +225,30 @@ void setup() {
   demarrerEcran();
   WiFi.mode(WIFI_STA);
   WiFi.persistent(false);
+  WiFi.setSleepMode(WIFI_NONE_SLEEP);  // radio toujours éveillée : moins de coupures
+  surCoupure = WiFi.onStationModeDisconnected([](const WiFiEventStationModeDisconnected &e) {
+    if (!wifiEtabli) return;           // un essai de reconnexion manqué n'est pas une coupure de plus
+    wifiEtabli = false;
+    raisonWifi = e.reason;
+    coupuresWifi++;
+  });
+  surConnexion = WiFi.onStationModeGotIP([](const WiFiEventStationModeGotIP &) { wifiEtabli = true; });
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_MDP);
   clientWifi.setTimeout(1500);
   mqtt.setServer(MQTT_SERVEUR, MQTT_PORT);
   mqtt.setSocketTimeout(2);
+  mqtt.setBufferSize(320);
 }
 
 void loop() {
   static uint32_t prochain = millis();
-  mesurerUneSeconde();                 // environ 0,8 s ; le reste sert à l'écran et au réseau
+  mesurerUneSeconde();                 // environ 0,85 s ; le reste sert à l'écran et au réseau
+  garder();
+  gererReseau();
   envoyer();
   afficher();
   lireCommande();
-  gererReseau();
   prochain += 1000;
   if ((int32_t)(millis() - prochain) > 0) prochain = millis();   // retard : on ne rattrape pas
   while ((int32_t)(millis() - prochain) < 0) { servirReseau(); delay(5); }
