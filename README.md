@@ -620,7 +620,8 @@ Commencer avec l'aiguille **démontée**, pour ne pas la forcer contre une buté
 ### Limites
 
 - La pince sature un peu au-dessus de 30 A (accepté par Vincent) : au-delà, les sauts ne sont plus fiables.
-- Deux appareils de même courant et de même pic restent « incertains » ; on corrige dans l'historique.
+- Deux appareils presque identiques restent « incertains » au démarrage. À l'arrêt, le démarrage et l'arrêt sont comparés ensemble aux signatures :
+  si un seul appareil convient, l'historique est corrigé. Sinon, on corrige à la main. `doutes` dans `/api/equipements` liste les démarrages en attente.
 - Deux démarrages à moins de 3 secondes d'intervalle comptent pour une seule marche.
 - Sans tension mesurée, les courants d'un moteur et d'une résistance ne s'additionnent pas exactement.
 - Après plus de 60 s sans aucune mesure, même en retard, les appareils deviennent « incertains » jusqu'au prochain indice.
