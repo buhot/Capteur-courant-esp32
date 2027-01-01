@@ -295,6 +295,116 @@ class TestDemarragesEnDoute(unittest.TestCase):
         self.assertEqual(set(self.etats().values()), {"incertain"})
 
 
+class TestPompeAChaleur(TestDemarragesEnDoute):
+    """Le PowerTag mesure la pompe à chaleur à part, toutes les 5 s et avec 6 s de retard.
+
+    Hérite des essais précédents : ils doivent donner le même résultat avec un PowerTag qui ne bouge pas.
+    """
+    RETARD = 6
+
+    def setUp(self):
+        self.pac = [0.0]                                        # courant réel de la pompe, seconde par seconde
+        self.muet = False
+        super().setUp()
+
+    def niveau(self, i, secondes=10, repos=30):
+        """Courant des autres appareils ; le PowerTag continue ensuite un moment."""
+        for _ in range(secondes + repos):
+            self.t += 1
+            self.seq += 1
+            self.pac.append(self.pac[-1])
+            self.mesure(i)
+
+    def mesure(self, i):
+        total = i + self.pac[-1]
+        self.d.traiter("maison", json.dumps({"boot": 1, "seq": self.seq, "i": total, "max": total}).encode())
+        if self.seq % 5 == 0 and not self.muet:
+            self.d.relever_pac("maison", self.t, 226.0 * self.pac[max(0, len(self.pac) - 1 - self.RETARD)])
+
+    def evenements(self):
+        return [(round(e["saut"], 1), e["statut"], e["equipement"]) for e in self.d.resume()["evenements"]]
+
+    def test_la_pompe_n_est_pas_un_appareil(self):
+        self.pac.append(9.5)                                    # même courant que le four
+        self.niveau(2.0)
+        self.pac.append(0.0)
+        self.niveau(2.0)
+        self.assertEqual(self.evenements(), [(-9.5, "pac", None), (9.5, "pac", None)])
+        self.assertEqual(self.etats(), dict.fromkeys(self.SIGNATURES, "arret"))
+        self.assertEqual(self.d.resume()["nouveaux"], [])
+
+    def test_appareil_pendant_que_la_pompe_tourne(self):
+        self.pac.append(6.5)
+        self.niveau(2.0)
+        self.niveau(11.6)
+        self.niveau(1.93)
+        self.assertEqual(self.evenements()[:2], [(-9.7, "reconnu", self.ids["Bouilloire"]),
+                                                 (9.6, "reconnu", self.ids["Bouilloire"])])
+
+    def test_bouilloire_juste_apres_la_pompe(self):
+        for ordre in ("pompe", "bouilloire"):
+            with self.subTest(premier=ordre):
+                self.niveau(2.0)
+                if ordre == "pompe":
+                    self.pac.append(5.0)
+                    self.niveau(2.0, 5, 0)
+                    self.niveau(11.6)
+                else:
+                    self.niveau(11.6, 5, 0)
+                    self.pac.append(5.0)
+                    self.niveau(11.6)
+                sauts = {e[0]: e[1] for e in self.evenements()[:2]}
+                self.assertEqual(sauts[5.0], "pac")
+                self.assertIn(9.6, sauts)
+                self.pac.append(0.0)
+                self.niveau(11.6)
+                self.niveau(1.95)
+                self.assertEqual(self.etats()["Bouilloire"], "arret")
+
+    def test_ensemble_a_la_meme_seconde(self):
+        self.pac.append(5.0)
+        self.niveau(11.6)                                       # +14,6 A d'un coup, dont 5 A de pompe
+        self.assertEqual(self.evenements()[0][0], 9.6)
+        self.assertNotEqual(self.etats()["Bouilloire"], "arret")
+
+    def test_arret_manque_vu_sous_la_pompe(self):
+        self.pac.append(8.0)
+        self.niveau(2.0)
+        self.niveau(11.55)
+        self.d.agir_equipement({"action": "etat", "id": self.ids["Four"], "etat": "marche"})
+        for n in range(200):                                    # baisse trop lente pour faire une marche
+            self.niveau(11.55 - 9.55 * n / 199, 2, 0)
+        self.niveau(2.0)
+        self.assertEqual(self.etats()["Four"], "arret")         # 10 A au total, mais 2 A sans la pompe
+
+    def test_etalonnage_sans_la_pompe(self):
+        self.d.agir_etalonnage({"action": "demarrer", "capteur": "maison", "nom": "Radiateur"})
+        for _ in range(3):
+            self.niveau(6.0)
+            self.pac.append(4.0 - self.pac[-1])                 # la pompe change au milieu de chaque essai
+            self.niveau(6.0)
+            self.niveau(2.0)
+        r = self.d.agir_etalonnage({"action": "enregistrer"})
+        g = next(e for e in r["equipements"] if e["nom"] == "Radiateur")
+        self.assertAlmostEqual(g["saut_on"], 4.0, delta=0.1)
+        self.assertAlmostEqual(g["saut_off"], 4.0, delta=0.1)
+
+    def test_powertag_muet(self):
+        self.pac.append(5.0)
+        self.niveau(2.0)
+        self.muet = True
+        self.niveau(2.0, 70)
+        self.assertIsNone(self.d.resume()["pac"])
+        self.niveau(11.6, 5, 0)                                 # détecté tout de suite, comme sans PowerTag
+        self.assertEqual(self.evenements()[0][:2], (9.6, "incertain"))
+
+    def test_total_reel_garde(self):
+        self.pac.append(5.0)
+        self.niveau(2.0)
+        self.assertAlmostEqual(self.d.courant("maison")["i"], 7.0)
+        self.assertAlmostEqual(self.d.resume()["pac"]["w"], 1130)
+
+
 class TestNouveauxAppareils(unittest.TestCase):
     def setUp(self):
         self.b = Banc()

@@ -50,6 +50,11 @@ systemctl daemon-reload
 systemctl enable capteur-collecteur
 # restart (et pas seulement --now) pour charger la nouvelle version lors d'une mise à jour
 systemctl restart capteur-collecteur
+# lecture du PowerTag de la pompe à chaleur : mise à jour si elle a été installée (installer-pac.sh)
+if [[ -f /etc/systemd/system/capteur-pac.service ]]; then
+  install -m 644 "$ICI/pompe_a_chaleur.py" /opt/capteur-courant/pompe_a_chaleur.py
+  systemctl restart capteur-pac
+fi
 echo ">> Installé. Suivi : journalctl -u capteur-collecteur -f"
 echo ">> Test : curl http://localhost:8080/api/sante"
 echo ">> Site : http://<adresse du Raspberry>:8080/"

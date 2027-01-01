@@ -48,6 +48,12 @@ NOUVEAU_RECENT_S = 600      # un appareil inconnu vu depuis moins longtemps est 
 PETIT_A = 1.0               # en dessous, un saut inconnu est rarement un appareil à nommer
 RATTACHER_MAX = 0.30        # écart relatif maximal pour rattacher un groupe à un appareil connu
 
+# Pompe à chaleur mesurée à part (PowerTag de la box Wiser, voir pompe_a_chaleur.py)
+PAC_PERIME_S = 60           # sans relevé depuis ce temps, on fait comme s'il n'y avait pas de PowerTag
+PAC_RETARD_S = 8            # le PowerTag montre un changement au plus tard après ce délai (à vérifier)
+PAC_ATTENTE_S = 25          # une marche n'attend jamais le relevé plus longtemps que cela
+PAC_PART = 0.25             # écart relatif accepté entre la marche vue par la pince et par le PowerTag
+
 MARCHE, ARRET, INCERTAIN = "marche", "arret", "incertain"
 
 SCHEMA = """
@@ -68,7 +74,7 @@ CREATE TABLE IF NOT EXISTS evenements (
     saut       REAL NOT NULL,            -- positif : démarrage, négatif : arrêt
     pic        REAL NOT NULL,
     equipement INTEGER,                  -- vide si inconnu ou incertain
-    statut     TEXT NOT NULL,            -- reconnu | incertain | inconnu | corrige | ignore
+    statut     TEXT NOT NULL,            -- reconnu | incertain | inconnu | corrige | ignore | pac
     candidats  TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS evenements_ts ON evenements (ts);
@@ -90,6 +96,7 @@ class Saut:
     avant: float
     apres: float
     pic: float
+    fin: float = 0.0        # moment où le nouveau niveau est établi
 
 
 @dataclass
@@ -148,7 +155,7 @@ class Suivi:
         ecart = moyenne - self.niveau
         if abs(ecart) >= SEUIL_SAUT_A:
             saut = Saut(self.debut if self.debut is not None else ts, ecart, self.niveau, moyenne,
-                        max(0.0, self.pic - self.niveau))
+                        max(0.0, self.pic - self.niveau), ts)
             self.niveau, self.debut = moyenne, None
             return saut
         # petite dérive (pompe à chaleur qui module, réseau) : on suit sans rien signaler
@@ -313,6 +320,10 @@ class Detecteur:
         self.equipements: dict[int, dict] = {}
         # au démarrage on ne sait pas ce qui tourne : « incertain » jusqu'au premier indice
         self.etats: dict[int, tuple[str, float]] = {}
+        self.pac: deque = deque(maxlen=HISTORIQUE_S)     # (ts, courant de la pompe à chaleur)
+        self.pac_capteur: str | None = None              # pince qui voit aussi la pompe à chaleur
+        self.pac_compte: tuple[float, float] = (0.0, 0.0)  # (jusqu'à quand, courant déjà retiré)
+        self.attente: list[Saut] = []                    # marches qui attendent le relevé suivant
         self.doutes: list[Doute] = []                    # démarrages pas encore départagés
         self.departs: dict[int, float] = {}              # marche mesurée au démarrage en cours (A)
         self._groupes: list[Groupe] | None = None        # calculés à la demande
@@ -354,6 +365,8 @@ class Detecteur:
             if suivi.dernier_ts and (ts - suivi.dernier_ts > COUPURE_S or boot != suivi.boot):
                 # des démarrages ont pu nous échapper : ce qui tournait devient incertain
                 suivi.repartir()
+                if capteur == self.pac_capteur:
+                    self.attente.clear()
                 self.doutes = [d for d in self.doutes if d.capteur != capteur]
                 for ident in self._du_capteur(capteur):
                     self._poser(ident, INCERTAIN, ts)
@@ -366,13 +379,81 @@ class Detecteur:
             m = self.minutes.setdefault((capteur, int(ts // 60 * 60)), [0.0, 0.0, 0])
             m[0] += i; m[1] = max(m[1], i); m[2] += 1
             saut = suivi.ajouter(ts, i, pic)
-            if saut:
-                if self.etalonnage and self.etalonnage.capteur == capteur:
-                    self.etalonnage.saut(saut)
-                else:
-                    self._identifier(capteur, saut)
-            if suivi.stable and suivi.niveau is not None:
-                self._arrets_manques(capteur, suivi.niveau, ts)
+            if saut and capteur == self.pac_capteur and self._pac_connue():
+                self.attente.append(saut)
+            elif saut:
+                self._signaler(capteur, saut)
+            self._vider_attente()
+            if suivi.stable and suivi.niveau is not None and not self.attente:
+                self._arrets_manques(capteur, self._sans_pac(capteur, suivi.niveau), ts)
+
+    def _signaler(self, capteur: str, saut: Saut) -> None:
+        if self.etalonnage and self.etalonnage.capteur == capteur:
+            self.etalonnage.saut(saut)
+        else:
+            self._identifier(capteur, saut)
+
+    # -- pompe à chaleur ---------------------------------------------------------
+    def relever_pac(self, capteur: str, ts: float, watts: float) -> None:
+        """Puissance de la pompe à chaleur à l'instant ts, d'après le PowerTag."""
+        with self.verrou:
+            if self.pac and ts <= self.pac[-1][0]:
+                return                                          # relevé déjà vu
+            self.pac_capteur = capteur
+            self.pac.append((ts, max(0.0, watts) / TENSION_NOMINALE))
+            self._vider_attente()
+
+    def _pac_connue(self) -> bool:
+        return bool(self.pac) and self.horloge() - self.pac[-1][0] <= PAC_PERIME_S
+
+    def _pac_avant(self, ts: float) -> float:
+        """Dernier relevé fait avant ts : il ne peut pas encore contenir un changement de ts."""
+        return next((i for t, i in reversed(self.pac) if t <= ts), self.pac[0][1])
+
+    def _sans_pac(self, capteur: str, niveau: float) -> float:
+        """Courant total sans la pompe à chaleur ; dans le doute, on en retire le moins possible."""
+        if capteur != self.pac_capteur or not self._pac_connue():
+            return niveau
+        recents = [i for t, i in self.pac if t >= self.pac[-1][0] - 3 * PAC_RETARD_S]
+        return max(0.0, niveau - min(recents))
+
+    def _vider_attente(self) -> None:
+        """Traite les marches dont le relevé suivant du PowerTag est arrivé, dans l'ordre."""
+        while self.attente:
+            saut = self.attente[0]
+            apres = next((p for p in self.pac if p[0] >= saut.fin + PAC_RETARD_S), None)
+            if apres is None and self.horloge() - saut.fin < PAC_ATTENTE_S and self._pac_connue():
+                return
+            self.attente.pop(0)
+            if apres is None:                                   # PowerTag muet : on garde la marche entière
+                self._signaler(self.pac_capteur, saut)
+                continue
+            deja, compte = self.pac_compte
+            reference = compte if saut.ts < deja else self._pac_avant(saut.ts)
+            part = self._part_pac(saut, apres[1] - reference, apres[0])
+            self.pac_compte = (apres[0], reference + part)
+            reste = saut.delta - part
+            if part and abs(reste) <= max(SEUIL_SAUT_A, PAC_PART * abs(saut.delta)):
+                self._noter_pac(saut)
+                continue
+            self._signaler(self.pac_capteur, Saut(
+                saut.ts, reste, saut.avant - reference, saut.apres - reference - part,
+                max(reste, saut.pic - max(0.0, part)) if reste > 0 else saut.pic, saut.fin))
+
+    def _part_pac(self, saut: Saut, ecart: float, jusqua: float) -> float:
+        """Part de cette marche due à la pompe à chaleur, quand elle a varié de « ecart » entre-temps."""
+        if abs(ecart) < SEUIL_SAUT_A or ecart * saut.delta < 0:
+            return 0.0                                          # elle n'explique pas une marche dans ce sens
+        def ressemble(s: Saut) -> bool:
+            return abs(s.delta - ecart) <= max(SEUIL_SAUT_A, PAC_PART * abs(s.delta))
+        if not ressemble(saut) and any(ressemble(s) for s in self.attente if s.ts <= jusqua):
+            return 0.0                                          # c'est la marche suivante qui est la sienne
+        return ecart if abs(ecart) <= abs(saut.delta) else saut.delta
+
+    def _noter_pac(self, s: Saut) -> None:
+        with self.cx:
+            self.cx.execute("INSERT INTO evenements (ts, capteur, saut, pic, statut) VALUES (?,?,?,?,'pac')",
+                            (int(s.ts), self.pac_capteur, s.delta, s.pic))
 
     def _du_capteur(self, capteur: str) -> list[int]:
         return [i for i, e in self.equipements.items() if e["capteur"] == capteur]
@@ -810,6 +891,8 @@ class Detecteur:
             return {"maintenant": maintenant, "capteurs": capteurs, "equipements": equipements,
                     "evenements": evenements, "etalonnage": self._resume_etalonnage(),
                     "nouveaux": self._resume_nouveaux(maintenant),
+                    "pac": ({"capteur": self.pac_capteur, "i": self.pac[-1][1], "depuis": self.pac[-1][0],
+                             "w": self.pac[-1][1] * TENSION_NOMINALE} if self._pac_connue() else None),
                     # « l'un de ces appareils vient de démarrer », tant que rien ne les départage
                     "doutes": [{"id": d.evenement, "capteur": d.capteur, "depuis": d.ts, "saut": d.delta,
                                 "candidats": list(d.avant)} for d in self.doutes]}
@@ -821,7 +904,7 @@ class Detecteur:
         récent au plus ancien, dont les courants réunis tiennent dans le courant total.
         """
         res = []
-        reste = {c: s.niveau or 0.0 for c, s in self.suivis.items()}
+        reste = {c: self._sans_pac(c, s.niveau or 0.0) for c, s in self.suivis.items()}
         for g in sorted(self._nouveaux(), key=lambda g: -g.dernier["ts"]):
             if g.ignore or (len(g.departs) < 2 and maintenant - g.dernier["ts"] > 3600):
                 continue
@@ -871,7 +954,9 @@ class Detecteur:
         with self.verrou:
             suivi = self.suivis.get(capteur)
             points = [(round(t, 1), round(i, 3)) for t, i in suivi.points if t >= limite] if suivi else []
-        return {"capteur": capteur, "points": points}
+            pac = ([(round(t, 1), round(i, 3)) for t, i in self.pac if t >= limite]
+                   if capteur == self.pac_capteur else [])
+        return {"capteur": capteur, "points": points, "pac": pac}
 
 
 def _nom(valeur) -> str:

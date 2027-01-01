@@ -638,6 +638,21 @@ condensateur de 470 µF entre 5V et G. Réglage au moniteur série (115200 bauds
 `90`, noter l'angle de chaque trait du cadran et les recopier dans la table `CADRAN` ; `auto` reprend la mesure.
 Commencer avec l'aiguille **démontée**, pour ne pas la forcer contre une butée.
 
+### Retirer la pompe à chaleur (PowerTag de la box Wiser)
+
+Le PowerTag mesure la pompe à chaleur à part. Le service `capteur-pac` lit cette puissance sur la box, en lecture seule, et
+l'écrit dans `/run/capteur-pac/etat.json`. Le détecteur s'en sert pour reconnaître les marches de la pompe et les écarter :
+elles portent le statut `pac` dans l'historique. Le courant total (site, `/api/courant`, ampèremètre) reste le courant réel.
+
+Une seule fois, après `installer.sh`, avec la clé déjà saisie par `lire_wiser.py` (`~/.config/wiser/cle`, jamais copiée) :
+
+```
+sudo bash deploiement/installer-pac.sh 192.168.1.81
+```
+
+Le PowerTag a quelques secondes de retard sur la pince : chaque marche attend le relevé suivant, environ 10 s et jamais
+plus de 25 s. Si la box ne répond plus depuis 60 s, la détection continue comme sans PowerTag.
+
 ### Limites
 
 - La pince sature un peu au-dessus de 30 A (accepté par Vincent) : au-delà, les sauts ne sont plus fiables.

@@ -204,6 +204,7 @@ function afficherEvenements() {
   $("evenements").replaceChildren(...(liste.length ? liste.map((v) => {
     const cle = `v${v.id}`;
     const titre = noms.get(v.equipement)
+      || (v.statut === "pac" ? "Pompe à chaleur" : "")
       || (v.candidats.length ? `${v.candidats.map((c) => noms.get(c)).filter(Boolean).join(" ou ")} ?` : "Appareil inconnu");
     const choix = donnees.equipements.filter((e) => e.capteur === capteur && e.id !== v.equipement);
     return el("li", { class: "voie" },

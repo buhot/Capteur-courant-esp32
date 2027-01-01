@@ -32,7 +32,7 @@ from zoneinfo import ZoneInfo
 
 from detecteur import Detecteur
 
-VERSION = "0.5.7"
+VERSION = "0.5.8"
 
 # types que Python ne connaît pas toujours (appli smartphone, site/app/)
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -46,6 +46,8 @@ CONFIG_DEFAUT = {
                  "ecriture_toutes_s": 300, "conservation_minutes_jours": 400},
     "tarif": {"fuseau": "Europe/Paris", "heures_creuses": ["22:30-06:30"],
               "prix_kwh_hp": 0.0, "prix_kwh_hc": 0.0},
+    # relevé du PowerTag de la pompe à chaleur, écrit par le service « capteur-pac » s'il est installé
+    "pompe_a_chaleur": {"fichier": "/run/capteur-pac/etat.json", "capteur": "maison"},
     "api": {"active": True, "adresse": "0.0.0.0", "port": 8080, "site": ""},
 }
 
@@ -365,6 +367,16 @@ class Service:
             self.detecteur.traiter(morceaux[1], charge)
         else:
             self.agregateur.traiter(sujet, charge)
+
+    def relever_pac(self) -> None:
+        """Transmet au détecteur le dernier relevé du PowerTag, s'il y en a un."""
+        try:
+            releve = json.loads(Path(self.cfg["pompe_a_chaleur"]["fichier"]).read_text())
+            ts, watts = float(releve["ts"]), float(releve["w"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return                                          # pas de PowerTag, ou relevé illisible
+        if ts <= self.horloge() + 5:
+            self.detecteur.relever_pac(self.cfg["pompe_a_chaleur"]["capteur"], ts, watts)
 
     def vider(self, tout: bool = False) -> int:
         with self.verrou_ecriture:
@@ -690,6 +702,15 @@ def main() -> None:
     periode = int(cfg["stockage"]["ecriture_toutes_s"])
     log.info("collecteur %s démarré, écriture SD toutes les %d s dans %s",
              VERSION, periode, cfg["stockage"]["base"])
+
+    def suivre_pac():
+        while not arret.wait(1):
+            try:
+                service.relever_pac()
+            except Exception:                               # ne doit jamais arrêter le suivi
+                log.exception("relevé de la pompe à chaleur impossible")
+
+    threading.Thread(target=suivre_pac, daemon=True).start()
     while not arret.wait(periode):
         n = service.vider()
         log.debug("%d minutes écrites", n)
