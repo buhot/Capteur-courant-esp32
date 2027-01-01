@@ -50,7 +50,7 @@ RATTACHER_MAX = 0.30        # écart relatif maximal pour rattacher un groupe à
 
 # Pompe à chaleur mesurée à part (PowerTag de la box Wiser, voir pompe_a_chaleur.py)
 PAC_PERIME_S = 60           # sans relevé depuis ce temps, on fait comme s'il n'y avait pas de PowerTag
-PAC_RETARD_S = 8            # le PowerTag montre un changement au plus tard après ce délai (à vérifier)
+PAC_RETARD_S = 12           # retard du PowerTag : 5 à 12 s, mesuré le 01/01/2027
 PAC_ATTENTE_S = 25          # une marche n'attend jamais le relevé plus longtemps que cela
 PAC_PART = 0.25             # écart relatif accepté entre la marche vue par la pince et par le PowerTag
 
@@ -438,11 +438,19 @@ class Detecteur:
                 continue
             self._signaler(self.pac_capteur, Saut(
                 saut.ts, reste, saut.avant - reference, saut.apres - reference - part,
-                max(reste, saut.pic - max(0.0, part)) if reste > 0 else saut.pic, saut.fin))
+                max(reste, saut.pic - max(0.0, part)) if reste > 0 else 0.0, saut.fin))
 
     def _part_pac(self, saut: Saut, ecart: float, jusqua: float) -> float:
         """Part de cette marche due à la pompe à chaleur, quand elle a varié de « ecart » entre-temps."""
-        if abs(ecart) < SEUIL_SAUT_A or ecart * saut.delta < 0:
+        if abs(ecart) < SEUIL_SAUT_A:
+            return 0.0
+        suivi = self.suivis[self.pac_capteur]
+        if (not self.attente and suivi.stable and suivi.debut is None
+                and abs(suivi.niveau - saut.apres) < SEUIL_SAUT_A):
+            # rien n'a bougé depuis : toute la variation de la pompe est dans cette marche, même si un
+            # appareil l'a cachée en partie (pompe qui s'arrête pendant qu'un appareil démarre)
+            return ecart
+        if ecart * saut.delta < 0:
             return 0.0                                          # elle n'explique pas une marche dans ce sens
         def ressemble(s: Saut) -> bool:
             return abs(s.delta - ecart) <= max(SEUIL_SAUT_A, PAC_PART * abs(s.delta))

@@ -650,7 +650,7 @@ Une seule fois, après `installer.sh`, avec la clé déjà saisie par `lire_wise
 sudo bash deploiement/installer-pac.sh 192.168.1.81
 ```
 
-Le PowerTag a quelques secondes de retard sur la pince : chaque marche attend le relevé suivant, environ 10 s et jamais
+Le PowerTag a quelques secondes de retard sur la pince : chaque marche attend le relevé suivant, environ 15 s et jamais
 plus de 25 s. Si la box ne répond plus depuis 60 s, la détection continue comme sans PowerTag.
 
 ### Limites

@@ -296,11 +296,11 @@ class TestDemarragesEnDoute(unittest.TestCase):
 
 
 class TestPompeAChaleur(TestDemarragesEnDoute):
-    """Le PowerTag mesure la pompe à chaleur à part, toutes les 5 s et avec 6 s de retard.
+    """Le PowerTag mesure la pompe à chaleur à part, toutes les 5 s et avec du retard.
 
     Hérite des essais précédents : ils doivent donner le même résultat avec un PowerTag qui ne bouge pas.
     """
-    RETARD = 6
+    RETARD = 9
 
     def setUp(self):
         self.pac = [0.0]                                        # courant réel de la pompe, seconde par seconde
@@ -366,6 +366,27 @@ class TestPompeAChaleur(TestDemarragesEnDoute):
         self.niveau(11.6)                                       # +14,6 A d'un coup, dont 5 A de pompe
         self.assertEqual(self.evenements()[0][0], 9.6)
         self.assertNotEqual(self.etats()["Bouilloire"], "arret")
+
+    def test_la_pompe_s_arrete_quand_un_appareil_demarre(self):
+        """Vu en vrai le 01/01/2027 : +4,3 A et -5,3 A à deux secondes d'écart, soit -1 A en tout."""
+        for autre, pompe in ((9.6, 5.3), (9.6, 12.0)):          # le total monte, puis le total baisse
+            with self.subTest(pompe=pompe):
+                self.pac.append(pompe)
+                self.niveau(2.0)
+                self.pac.append(0.0)
+                self.niveau(2.0 + autre)
+                self.assertEqual(self.evenements()[0][0], autre)
+                self.assertNotEqual(self.etats()["Bouilloire"], "arret")
+                self.niveau(1.95)
+                self.assertEqual(self.etats()["Bouilloire"], "arret")
+
+    def test_montee_progressive_de_la_pompe(self):
+        for n in range(1, 36):                                  # 4,5 A en 35 s
+            self.pac[-1] = 4.5 * n / 35
+            self.niveau(2.0, 1, 0)
+        self.niveau(2.0)
+        self.assertEqual([e for e in self.evenements() if e[2] or e[0] < 0], [])
+        self.assertEqual(self.etats(), dict.fromkeys(self.SIGNATURES, "arret"))
 
     def test_arret_manque_vu_sous_la_pompe(self):
         self.pac.append(8.0)

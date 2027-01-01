@@ -32,7 +32,7 @@ from zoneinfo import ZoneInfo
 
 from detecteur import Detecteur
 
-VERSION = "0.5.8"
+VERSION = "0.5.9"
 
 # types que Python ne connaît pas toujours (appli smartphone, site/app/)
 mimetypes.add_type("application/manifest+json", ".webmanifest")
